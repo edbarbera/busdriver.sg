@@ -167,6 +167,7 @@ export function createDuty(g: Game): Duty {
       road.update(onFoot() ? null : aim.at, stage === 'runin' || stage === 'park', dt);
     },
   };
+  if (import.meta.env.DEV) Object.assign(window, { __tasks: tasks }); // for tools/duty.mjs
   const E = g.events; // when it really left: a first stop that was driven past counts too
   for (const e of ['stop:depart', 'stop:passed', 'stop:missed'] as const) E.on(e, () => { if (on && stage === 'trip') now().left ??= clock; });
   E.on('shift:end', () => { if (on && stage === 'trip') over = true; });

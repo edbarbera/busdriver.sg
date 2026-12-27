@@ -49,7 +49,7 @@ const WHO: Record<SpeakerKind, [string, string]> = {
 };
 const GRADE: Record<string, [string, string]> = { zai: ['Zai!', 'Perfect stop'], steady: ['Steady', 'Good stop'], can: ['Can lah', 'A bit off'], anyhow: ['Anyhow', 'Very far off'] };
 export const OFFENCE: Record<GameEvents['offence']['kind'], string> = { redlight: 'Beat the red light', speeding: 'Speeding', crash: 'Crash', wrongway: 'Wrong side of the road', pavement: 'Driving on the pavement', knockperson: 'Knocked someone down', 'ran-stop': 'Drove past a passenger' };
-export const STAGE: Record<DutyStage, string> = { signon: 'Sign on', check: 'Walkaround check', runout: 'Off service', layover: 'Layover', trip: 'In service', break: 'Meal break', runin: 'Off service', park: 'Back in the yard', signoff: 'Sign off' };
+export const STAGE: Record<DutyStage, string> = { signon: 'Sign on', check: 'Before leaving', runout: 'Off service', layover: 'Layover', trip: 'In service', break: 'Meal break', runin: 'Off service', park: 'Back in the yard', signoff: 'Sign off' };
 /** What DutyHud.due is, in each stage. */
 const DUE: Record<DutyStage, string> = { signon: 'due', check: 'departs', runout: 'departs', layover: 'departs', trip: 'due', break: 'ends', runin: 'due', park: 'due', signoff: 'due' };
 const NONE: DutyHud['jobs'] = [];

@@ -106,7 +106,7 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
       if (has('call') && (ringT -= dt) <= 0 && !jobs.find((j) => j.id === 'call')!.text.startsWith('Warning')) { ringT = 5; g.audio?.play('radio_call'); }
       for (const j of jobs) { if (j.over?.()) { drop(j); continue; } if (j.id === 'air') j.text = `Saloon ${temp.toFixed(0)}°, too ${temp > 24 ? 'warm' : 'cold'}. Aircon is ${LEVEL[level]}`; if (g.view === 'walk') continue; /* nobody can do that from outside */ j.left = clamp(j.left - dt, 0, j.of); if (j.left <= 0) { drop(j); j.miss(); } }
     },
-    start(k) { tasks.stop(); level = k?.level ?? 2; temp = k?.temp ?? 27; tasks.lost = k?.lost ?? null; airT = 45; },
+    start(k) { tasks.stop(); level = k?.level ?? (g.env.night > 0.5 ? 1 : 2); temp = k?.temp ?? 27; tasks.lost = k?.lost ?? null; airT = 45; },
     keep: () => ({ level, temp: Math.round(temp * 10) / 10, lost: tasks.lost }),
     clear() { jobs = jobs.filter((j) => j.id === 'air'); if (asking) { asking = null; g.hud.choice(null); } after = null; talk = blockT = 0; chair.stop(); },
     stop() { tasks.clear(); jobs = []; trip = false; recent = []; wetT = dryT = darkT = 0; tasks.lost = null; broken = []; },

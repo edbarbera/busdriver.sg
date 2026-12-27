@@ -38,7 +38,7 @@ export function createChair(g: Game, on: { /** Helped, or left alone. */ done(ok
       who = g.random() < 0.5 ? 'uncle' : 'auntie'; man = g.crowd.spawn(who, Math.floor(g.random() * 9999)); if (!man) return false; p.set(q.x, floor(g, q.x, q.z, s.y), q.z); head = wrap(h - Math.PI / 2); where = 'road'; at = s.id; far = 0; g.scene.add(chair!); return true;
     },
     open(i, stop, last) { if (where === 'road' && stop.id === at) { need = 'out'; dest = i + FEW + Math.floor(g.random() * 3); hint = 'Get off and fold out the ramp'; speak(g, who, 'Captain! Can help me with the ramp or not?', p); } else if (where === 'ride' && (i >= dest || last)) { need = 'out'; hint = 'Get off and fold out the ramp'; g.events.emit('say', { who, line: 'This one my stop, captain. Ramp, please.', from: 'bus' }); } },
-    leave() { if (!need) return; if (where === 'road') { speak(g, who, 'Never mind! I wait for a captain with eyes!', p); where = 'gone'; } finish(false); },
+    leave() { if (!need) return; if (where === 'road') speak(g, who, 'Never mind! I wait for a captain with eyes!', p); if (where !== 'ride') where = 'gone'; finish(false); },
     step(dt) {
       prompt = null; if (!where || !chair || !ramp || !man) return; const b = g.bus, foot = g.view === 'walk'; far = Math.hypot(p.x - b.x, p.z - b.z);
       if ((where === 'gone' && far > 70) || (where === 'road' && far > 260)) { drop(); return; }
