@@ -14,7 +14,7 @@ export interface Chair {
   /** The one thing to do about it, or ''. */ readonly line: string; readonly prompt: Prompt | null; /** One is waiting, riding or rolling. */ readonly busy: boolean; /** Somebody has to get off now. */ readonly call: boolean;
   /** The bus comes to this stop: one waits there. */ wait(stop: BusStop): boolean; /** Doors open at the i-th stop. */ open(i: number, stop: BusStop, last: boolean): void; /** The bus has left it. */ leave(): void; step(dt: number): void; stop(): void;
 }
-const BAY = 1.15 /* metres ahead of the back door, where the seats leave room */, LONG = 1.15 /* of the ramp */, FEW = 3 /* stops at least */;
+const BAY = 0.72 /* metres ahead of the back door, where the seats leave room */, LONG = 1.15 /* of the ramp */, FEW = 3 /* stops at least */;
 
 export function createChair(g: Game, on: { /** Helped, or left alone. */ done(ok: boolean): void }): Chair {
   let where: Where | null = null, man: PersonHandle | null = null, dest = 0, at = -1, need: Need = null, fold = 0, want = 0, u = 0, far = 0, path: THREE.Vector3[] = [], who: 'uncle' | 'auntie' = 'uncle', hint = ''; const p = new THREE.Vector3(), v = new THREE.Vector3(), use: Prompt = { key: 'E', text: '', act() {} }; let head = 0, prompt: Prompt | null = null, chair: THREE.Group | null = null, ramp: THREE.Group | null = null;

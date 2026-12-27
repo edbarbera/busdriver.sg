@@ -7,6 +7,10 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 |---|---|
 | `src/game/duty/api.ts` | The contract: stages, plan, totals, report, yard. Change it only together with everybody who reads it |
 | `src/game/duty.ts`, `src/game/duty/` | The state machine and the duty clock, a layer above `shift.ts` |
+| `src/game/duty/check.ts` | Before the bus may leave: seven things round it, five in the cab, and what may be broken |
+| `src/game/duty/tasks.ts` | The small jobs beside the driving: radio, announcements, aircon, wipers, lamps, warning lights, cards, doors |
+| `src/game/duty/chair.ts` | The passenger in a wheelchair and the ramp |
+| `src/game/duty/saloon.ts` | The walk through the empty bus: lost property, litter, somebody asleep |
 | `src/game/duty/yard.ts` | The places of the yard at Shenton Way (sign-on desk, bay, rest corner, gate, stand) |
 | `src/world/yard/` | The yard itself. `plan.ts` holds every number once; ground, walls, model and duty read them from there |
 | `src/game/shift.ts` | Still in charge of exactly one trip |
@@ -26,16 +30,21 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 ## How a duty runs
 | Stage | What the captain does | Ends when |
 |---|---|---|
-| `signon` | on foot to the desk, use key | signed on |
-| `check` | on foot round the bus: doors, lights, mirrors, indicators, one press each | all four done and back in the bus (driving off without it is a complaint) |
+| `signon` | on foot to the desk: breathalyser, then sign on | signed on |
+| `check` | on foot round the bus, one press each; then the cab: seat, engine, console, wipers (V), parking brake (Space). Up to two things are broken: call the workshop (3 min on the clock) or leave it | all done. Pressing the pedal in the cab without the walk starts the engine at once, and is a complaint |
 | `runout` | bay, gate, stand, off service | the bus stands at the stand or at the first stop |
-| `layover` | waits; the skip button (N) leaves the wait out | 90 s before the departure, with the captain in the bus |
-| `trip` | `shift.ts` | `shift:end` |
+| `layover` | looks through the saloon, cleans the windscreen, buys a drink, waits; the skip button (N) leaves the wait out | 90 s before the departure, with the captain in the bus |
+| `trip` | `shift.ts`, and the small jobs of `tasks.ts` | `shift:end` |
 | `break` | gets off, eats at the rest corner; can be skipped (N) | 5 min before the next departure |
 | `runin`, `park` | gate, then bay | the bus stands in the bay with shut doors |
-| `signoff` | on foot to the desk | `duty:end` |
+| `signoff` | parking brake, engine off, saloon, new damage, charger or fuel, lost property, key | `duty:end` |
 
 - Timetable and pay: `src/game/duty/timetable.ts`, with sources and dates. Pay = hours of the plan x $18, less fines, never below zero. A trip pays nothing by itself in a duty, and fines off service come from the same pay. Whoever signs off early (pause menu) is paid up to that minute.
+- Small jobs: `DutyHud.jobs`, at most three at once, each with a key (G radio, T announcement, V wipers, L lights, B aircon) and 22 to 60 s. Something new comes 38 to 75 s of driving after the last one; the aircon, the glass and the lamps follow the weather, the hour and the number of people. Left undone they cost a small complaint and a line on the sheet, never the trip.
+- `bus.auto` is false in a duty: lamps and wipers do nothing by themselves. `duty.engine` false: no engine sound, and `duty.pedals()` takes the pedals. In the saloon the same pedals walk.
+- What is counted: `totals.work` (done, left undone, by name), `totals.notes`, `totals.extra` ($0.20 for each job done, part of the pay).
+- A fault that was left alone comes back on the first trip: a warning light, and an inspector at the third stop ($10).
+- The jobs that are open and a wheelchair on board are not kept with a duty that is put away; faults, lost property, the saloon's temperature and the totals are.
 - Lateness: `duty.late` compares the clock with the timetable at the place where the bus is; `shift.late` takes it over in a duty, so the screen, the hint to hold and `stop:depart` all say the same.
 - The arrow and the line on the maps off service come from `src/game/duty/way.ts`: the round of `world/yard/plan.ts` when the bus is on it, the streets anywhere else.
 - Between trips the bus is moved behind a black screen only if the last stop is more than 400 m from the first. That happens on 106, never on the loop 121.

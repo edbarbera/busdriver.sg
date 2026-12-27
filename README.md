@@ -20,6 +20,7 @@ npm run preview    # http://localhost:5181, serves dist/
 | Get off or on, talk, use | E | the button that appears |
 | Horn, indicators, lights | H, Z X, L | horn; the rest under "..." |
 | Camera, radio, map, photo | C, Q, M, P | camera; the rest under "..." |
+| On duty: radio to control, announcement, wipers, aircon | G, T, V, B | desktop only |
 | Sprint, jump (on foot) | Shift, Space | running man, arrow |
 
 The title screen tours the city: every service has its own short film (`src/game/films.ts`), and picking a number plays that one. All nine services can be driven from the start: pick a number on the title screen, or **Change route** in the pause menu. Stars are kept per service.
