@@ -8,7 +8,7 @@ import { Kit, type Style, type V3 } from './kit';
 import { LAMP, SKIN_GRAIN } from './material';
 import { blob, type Solid } from './sdf';
 
-export const BONE = { root: 0, wheel: 1, speed: 2, limit: 3, rpm: 4, airA: 5, airB: 6, temp: 7, stalk: 8, wipe: 9 /* arm R, blade R, arm L, blade L */, doorA: 13, doorB: 14, handL: 15, fingL: 16, foreL: 17, upL: 18, handR: 19, fingR: 20, foreR: 21, upR: 22, fan: 23, count: 24 } as const;
+export const BONE = { root: 0, wheel: 1, speed: 2, limit: 3, rpm: 4, airA: 5, airB: 6, temp: 7, stalk: 8, wipe: 9 /* arm R, blade R, arm L, blade L */, doorA: 13, doorB: 14, handL: 15, fingL: 16, foreL: 17, upL: 18, handR: 19, fingR: 20, foreR: 21, upR: 22, fan: 23, legs: 24, count: 25 } as const;
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const FORE = 0.265, UPPER = 0.3;                                   // elbow to wrist, shoulder to elbow
@@ -47,7 +47,7 @@ export function hand(hi: boolean) {
   return { g, w };
 }
 
-interface Arm { side: 1 | -1; hand: number; phi: number; grip: number; from: number; to: number; t: number; rest: THREE.Matrix4 }
+interface Arm { side: 1 | -1; hand: number; phi: number; grip: number; from: number; to: number; t: number; rest: THREE.Matrix4; /** Where the hand is wanted beside the wheel, and how far through that it is, 0..1. */ goal: THREE.Vector3; go: number }
 
 export class Rig {
   readonly mesh: THREE.SkinnedMesh; readonly bones: THREE.Bone[] = []; readonly skeleton: THREE.Skeleton;
@@ -55,7 +55,7 @@ export class Rig {
   private needle = { speed: 0, limit: 60, rpm: 0, airA: 8, airB: 8 }; private door = [0, 0]; private stalk = 0; private fan = 0;
   constructor(private c: Cab, mat: THREE.Material, white: [number, number], private hi: boolean, private grip: ReturnType<typeof hand>) {
     for (let i = 0; i < BONE.count; i++) { const b = new THREE.Bone(); b.matrixAutoUpdate = b.matrixWorldAutoUpdate = false; this.bones.push(b); }
-    const k = new Kit(white, !hi); this.arms = [{ side: 1, hand: BONE.handL, phi: 0, grip: 0, from: 0, to: 0, t: 1, rest: new THREE.Matrix4() }, { side: -1, hand: BONE.handR, phi: 0, grip: 0, from: 0, to: 0, t: 1, rest: new THREE.Matrix4() }];
+    const k = new Kit(white, !hi); this.arms = ([[1, BONE.handL], [-1, BONE.handR]] as const).map(([side, hand]) => ({ side, hand, phi: 0, grip: 0, from: 0, to: 0, t: 1, rest: new THREE.Matrix4(), goal: new THREE.Vector3(), go: 1 }));
     for (const a of this.arms) a.phi = a.grip = this.home(a);
     this.wheel(k); this.needles(k); this.wipers(k); this.doors(k); this.armsGeo(k); this.legs(k); if (c.retro) this.fanGeo(k);
     this.skeleton = new THREE.Skeleton(this.bones, this.bones.map((_, i) => (this.rest.get(i) ?? new THREE.Matrix4()).clone().invert()));
@@ -135,7 +135,7 @@ export class Rig {
 
   /** Lap, shins and shoes, so looking down shows somebody driving. The right foot rests on the accelerator. */
   private legs(k: Kit) {
-    const cloth: Style = { c: 0x22262f, r: 0.95, grain: 0.8 }, shoe: Style = { c: 0x17171a, r: 0.55, grain: 0.3, wear: 0.4 }, f = this.c.plat, hi = this.hi; k.bone = BONE.root;
+    const cloth: Style = { c: 0x22262f, r: 0.95, grain: 0.8 }, shoe: Style = { c: 0x17171a, r: 0.55, grain: 0.3, wear: 0.4 }, f = this.c.plat, hi = this.hi; k.bone = BONE.legs;
     for (const s of [1, -1]) { const x = s > 0 ? 0.19 : -0.06, z = s > 0 ? 0.42 : 0.5; // left foot flat, right foot forward
       k.tube([[s * 0.1, -0.74, -0.16], [s * 0.115 + (x - s * 0.1) * 0.4, -0.7, 0.12], [x + s * 0.03, -0.715, 0.335], [x + s * 0.025, -0.79, 0.41], [x + s * 0.01, f + 0.28, z - 0.03], [x, f + 0.1, z]], (t) => (t < 0.5 ? [0.088 - t * 0.04, 0.082 - t * 0.036] : [0.068 - (t - 0.5) * 0.03, 0.064 - (t - 0.5) * 0.024]), hi ? 14 : 9, hi ? 16 : 10, cloth, { up: [0, 1, 0.1] });
       k.at([x, f + (s > 0 ? 0.045 : 0.085), z + 0.075], [s > 0 ? 0 : -0.45, s * 0.12, 0], () => k.ball(0.044, 0.04, 0.135, hi ? 14 : 9, shoe)); }
@@ -147,6 +147,9 @@ export class Rig {
   private target = 0;
   setNeedles(v: { speed: number; limit: number; rpm: number; air: number }) { this.want = v; }
   private want = { speed: 0, limit: 50, rpm: 0, air: 8 };
+  /** Nobody in the seat: no arms, no legs. */ seated = true;
+  /** A hand leaves the wheel for a point in cab space, presses, and comes back. */
+  touch(side: 1 | -1, p: THREE.Vector3) { const a = this.arms[side > 0 ? 0 : 1]; a.go = a.go < 1 && a.go > 0.22 ? 0.22 /* already out there: only over to the next key */ : a.go < 0.22 ? a.go : 0; a.goal.copy(p); }
   doorsOpen = false; indicator = 0; wipe = 0; night = 0;
 
   update(dt: number, t: number) {
@@ -164,7 +167,7 @@ export class Rig {
     // doors swing in and fold flat against the posts
     for (const i of [0, 1]) { const go = this.doorsOpen ? 1 : 0; this.door[i] += clamp(go - this.door[i], -dt / 1.25, dt / 1.05); const e = this.door[i], s = e * e * (3 - 2 * e), sg = i ? -1 : 1; b[BONE.doorA + i].matrixWorld.makeRotationY(sg * s * 1.5).setPosition(this.c.xl + 0.012, door.y0, i ? door.z0 + 0.004 : door.z1 - 0.004); }
     if (this.fanAt) { this.fan += dt * 26; b[BONE.fan].matrixWorld.copy(this.fanAt).multiply(r.makeRotationZ(this.fan)); }
-    this.hands(dt);
+    this.hands(dt); b[BONE.legs].matrixWorld.identity(); if (!this.seated) { const none = m.makeScale(0, 0, 0); for (const i of [BONE.legs, BONE.handL, BONE.fingL, BONE.foreL, BONE.upL, BONE.handR, BONE.fingR, BONE.foreR, BONE.upR]) b[i].matrixWorld.copy(none); }
     this.skeleton.update();
   }
 
@@ -182,13 +185,18 @@ export class Rig {
     }
     for (const a of this.arms) {
       let lift = 0; if (a.t < 1) { a.t = Math.min(1, a.t + dt / clamp(0.34 - fast * 0.03, 0.17, 0.34)); const e = a.t * a.t * (3 - 2 * a.t); a.phi = lerp(a.from, a.to + turn, e); lift = Math.sin(Math.PI * a.t); if (a.t >= 1) { a.grip = a.to; a.phi = a.grip + turn; } }
-      this.pose(a, lift);
+      a.go = Math.min(1, a.go + dt / 0.72); this.pose(a, lift);
     }
   }
   private pose(a: Arm, lift: number) {
     const { wheel } = this.c, b = this.bones, s = Math.sin(a.phi), c = Math.cos(a.phi), Rn = V(-s, 0, 0).addScaledVector(wheel.u, c), roll = 0.62 + 0.5 * c;
     const x = Rn.clone().multiplyScalar(Math.cos(roll)).addScaledVector(wheel.n, Math.sin(roll)), y = Rn.clone().multiplyScalar(Math.sin(roll)).addScaledVector(wheel.n, -Math.cos(roll)), z = V(0, 0, 0).crossVectors(x, y);
-    const H = new THREE.Matrix4().makeBasis(x, y, z).setPosition(wheel.c.clone().addScaledVector(Rn, wheel.r).addScaledVector(x, lift * 0.045)); b[a.hand].matrixWorld.copy(H);
+    const H = new THREE.Matrix4().makeBasis(x, y, z).setPosition(wheel.c.clone().addScaledVector(Rn, wheel.r).addScaledVector(x, lift * 0.045)), near = Math.min(1, a.go / 0.3, (1 - a.go) / 0.4), far = clamp(near, 0, 1), away = far * far * (3 - 2 * far);
+    if (away > 0) { // off the wheel: fingers straight ahead, palm down, the last centimetres are the press
+      const S = V(a.side * 0.195, -0.29, -0.06), fy = a.goal.clone().sub(S).normalize(), down = V(0, -1, 0).addScaledVector(fy, fy.y).normalize(), fz = V(0, 0, 0).crossVectors(down, fy), press = Math.abs(a.go - 0.42) < 0.1 ? 0 : 0.018, P = new THREE.Vector3(), Q = new THREE.Quaternion(), P1 = new THREE.Vector3(), Q1 = new THREE.Quaternion(), one = V(1, 1, 1);
+      H.decompose(P, Q, one); new THREE.Matrix4().makeBasis(down, fy, fz).setPosition(a.goal.clone().addScaledVector(fy, -0.088 - press).addScaledVector(fz, a.side * 0.0315 /* the index finger, not the middle of the hand */).addScaledVector(down, 0.017)).decompose(P1, Q1, one); H.compose(P.lerp(P1, away), Q.slerp(Q1, away), V(1, 1, 1)); lift = Math.max(lift, away * 1.6);
+    }
+    b[a.hand].matrixWorld.copy(H);
     b[a.hand + 1].matrixWorld.copy(H).multiply(new THREE.Matrix4().makeTranslation(0.0275, 0.0245, 0)).multiply(new THREE.Matrix4().makeRotationZ(-lift * 0.75)).multiply(new THREE.Matrix4().makeTranslation(-0.0275, -0.0245, 0));
     // two-bone arm; the shoulder gives a little when the reach is long
     const W = V(WRIST[0], WRIST[1], -WRIST[2] * a.side).applyMatrix4(H), S = V(a.side * 0.195, -0.29, -0.06), d = W.clone().sub(S), max = (FORE + UPPER) * 0.97; if (d.length() > max) { S.addScaledVector(d.clone().normalize(), d.length() - max); d.copy(W).sub(S); }

@@ -84,7 +84,7 @@ class Dash {
   }
 }
 
-export interface Built { solid: Kit; mirrors: Record<'left' | 'right' | 'centre', THREE.Matrix4>; screens: { m: THREE.Matrix4; w: number; h: number; uv: Rect }[] }
+export interface Built { solid: Kit; mirrors: Record<'left' | 'right' | 'centre', THREE.Matrix4>; screens: { m: THREE.Matrix4; w: number; h: number; uv: Rect }[]; /** What a hand reaches for, in cab space. */ reach: Record<'door' | 'brake', V3> }
 
 export function buildCab(c: Cab, white: [number, number], hi: boolean): Built {
   const k = new Kit(white, !hi), P = c.pal, N = (a: number, b: number) => (hi ? a : b), dash = new Dash(c), screens: Built['screens'] = [];
@@ -264,7 +264,8 @@ export function buildCab(c: Cab, white: [number, number], hi: boolean): Built {
   for (let i = from; i < k.count; i++) k.lamp[i * 2 + 1] = OUT;
   k.mat(mirrors.centre, () => { k.at([0, 0, -0.022], null, () => k.plate(0.205, 0.088, 0.0205, 0.02, P.key, { bevel: 0.004, back: true, seg: N(5, 3) })); k.at([0, 0.06, -0.02], [-0.5, 0, 0], () => k.box(0.022, 0.07, 0.012, P.key)); });
   bake(k, c, hi);
-  return { solid: k, mirrors, screens };
+  const at = (u: number, v: number): V3 => new THREE.Vector3(0, 0, 0.02).applyMatrix4(dash.frame(u, v)).toArray();
+  return { solid: k, mirrors, screens, reach: { door: at(0.861, 0.2), brake: at(0.217, 0.12) } };
 }
 
 /**

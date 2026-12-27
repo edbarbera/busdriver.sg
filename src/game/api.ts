@@ -28,6 +28,9 @@ export interface Bus {
   throttle: number; brake: number;
   doorsWant: boolean; doorF: number; doorR: number;   // 0 shut .. 1 open
   indicator: -1 | 0 | 1; head: boolean; kneel: number; horn: boolean;
+  /** The captain is climbing in or out, seen from their eyes: the cab is drawn, with an empty seat. */ climb: boolean;
+  /** The lamps and wipers look after themselves (always, except in a duty, where the captain does it). */ auto: boolean;
+  /** Wiper switch while auto is false: off, slow, fast. */ wipers: 0 | 1 | 2;
   push: number;             // m/s² on top of the engine: a race, and only while the pedal is down
   hold: boolean;            // true = the game keeps it still (cutscenes, results)
   odo: number;              // metres driven
@@ -122,6 +125,8 @@ export interface Game extends Ctx {
   shake(k: number): void;
   /** Look at this for a moment (door boarding, otters, new unlock). Ends by itself. */
   glance(x: number, y: number, z: number, seconds: number): void;
+  /** Look from the first three numbers at the next three, fov. null gives the camera back. */
+  look(v: number[] | null): void;
   /** On foot: turn the view there while the player does not look around. Call every frame. */
   face(x: number, z: number): void;
   /** One of the lines for a situation; falls back silently when nobody has one or it was just used. pos = in the street. */

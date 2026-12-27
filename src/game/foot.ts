@@ -4,6 +4,7 @@ import { clamp, wrap } from '../core/shared';
 import { mayStand } from '../world/yard/plan';
 import type { Car, Foot, Game } from './api';
 import { CH } from '../actors/bus/mats';
+import { createClimb } from './foot/climb';
 import { createErrands, type Errands } from './foot/errands';
 import { createLine } from './foot/line';
 import { DRINKS, createTown, type Seat, type Town } from './foot/town';
@@ -14,7 +15,7 @@ import { createWalk } from './foot/walk';
 export { perk, onDrink, onPat, onErrand } from './foot/perks';
 /** On foot things beyond the lead's interface: people to help (for the maps), and handles for tests. */
 export interface FootMore extends Foot { /** The captain stands here now, the bus stays where it is: a duty begins at a desk. */ stand(x: number, z: number, h: number): void; blips: Errands['blips']; town: Town; errands: Errands; readonly state: State; readonly stuck: number; readonly why: string }
-type State = 'bus' | 'opening' | 'out' | 'walk' | 'boarding' | 'sit' | 'pat';
+type State = 'bus' | 'opening' | 'out' | 'walk' | 'boarding' | 'climb' | 'sit' | 'pat';
 
 const CALLS = ['Your bus sleeping in the middle of the road!', 'Captain! Kopi break, park properly first!', 'Eh, this one road, not your porch!', 'Whose bus is this? Hello?'];
 const WET = ['Cannot swim here. The otters got the booking.', 'Water got nothing. The bus stop is behind you.', 'Uniform just washed. Better not.'];
@@ -24,7 +25,7 @@ export function createFoot(g: Game): FootMore {
   const me = g.me, bus = g.bus, v = new THREE.Vector3(), a = newHit(), loc = { x: 0, z: 0 }, uses: Use[] = [], prompt = { key: 'E', text: '', act: () => once(todo) };
   let state: State = 'bus', back: 'chase' | 'cockpit' = 'chase', t = 0, still = 0, lookT = 0, pickT = 0, best: Use | null = null, blocking = 0, calls = 0, said = -99, sat = 0, seat: Seat | null = null, outX = 0, outZ = 0, outY = 0, moveWas = 0, foundIn = '', kneel = 0, tries = 0, hazard = false, idle = 0, served = 0, scan = 0, held = false, usedAt = -9, leave = false;
   const walk = createWalk(g, (c: Car) => { if (walk.down) return; walk.fall(); errands.jolt(35); g.shake(0.25); g.events.emit('bus:bump', { speed: 0, what: 'person', x: me.x, z: me.z }); recorded(g, 'honked_at', 'uncle', { x: c.x, y: me.y, z: c.z }) || speak(g, 'uncle', 'Eh, walk see road can?', me); });
-  const line = createLine(g), town = createTown(g, sitDown, patCat), errands = createErrands(g, town, line);
+  const climb = createClimb(g), line = createLine(g), town = createTown(g, sitDown, patCat), errands = createErrands(g, town, line);
 
   // ---------------------------------------------------------------- lamps of the parked bus
   // The model has no hazard mode, so both sides are lit here, after the bus has set its own lamps for this step.
@@ -47,7 +48,7 @@ export function createFoot(g: Game): FootMore {
   function avatar() { if (me.handle) return; const h = g.crowd.spawn('captain', vest ? 8 : 7); if (h) { me.handle = h; h.visible = true; } }
   function exit() {
     if (state !== 'bus' || g.mode !== 'drive' || bus.hold || Math.abs(bus.speed) > 0.8) return; if (!outside()) { g.hud.toast('No space to get off', 'Move the bus a little', 'info'); return; }
-    state = 'opening'; t = 0; bus.doorsWant = true; bus.indicator = 0;
+    state = 'opening'; t = 0; bus.doorsWant = true; bus.indicator = 0; if (g.view === 'cockpit') climb.start('out', 1.7, () => {});
   }
   function serve(): boolean { if (state !== 'bus' || !outside() || !errands.room({ x: outX, z: outZ })) return false; exit(); return (vest = serving = (state as State) === 'opening'); }
   function stepOut() {
@@ -58,8 +59,11 @@ export function createFoot(g: Game): FootMore {
   function aboard() {
     vest = serving = false; if (me.handle) { g.crowd.free(me.handle); me.handle = null; } me.speed = 0; state = 'bus'; still = 0; hazard = false; if (g.pax.done) bus.doorsWant = false; g.view = back; setMode('drive'); g.events.emit('bus:enter', {}); drop();
   }
+  let climbed = false;
+  /** The last metre in the first person. Slower the first time in a duty; nobody who runs from the shop's bill has time for it. */
+  function climbIn() { if (errands.active === 'order') { aboard(); return; } state = 'climb'; me.speed = 0; if (me.handle) me.handle.visible = false; const slow = g.duty.on && !climbed; climbed = g.duty.on; climb.start('in', slow ? 3.8 : 2.3, aboard); }
   /** The menus can put the player back in the bus at any time (new route, title screen). */
-  function leftBehind() { vest = serving = false; if (me.handle) { g.crowd.free(me.handle); me.handle = null; } state = 'bus'; hazard = false; still = 0; seat = null; town.order = null; errands.drop(true); endPerk(); drop(); }
+  function leftBehind() { climb.stop(); vest = serving = false; if (me.handle) { g.crowd.free(me.handle); me.handle = null; } state = 'bus'; hazard = false; still = 0; seat = null; town.order = null; errands.drop(true); endPerk(); drop(); }
   const drop = () => { best = null; api.near = null; };
 
   // ---------------------------------------------------------------- sitting, patting
@@ -94,18 +98,20 @@ export function createFoot(g: Game): FootMore {
   let moved: typeof g.shift.route = null;
   function driving(dt: number) {
     if (perk.left > 0 && g.mode === 'drive' && !g.paused) { perk.left -= dt; if (perk.left <= 0) { g.hud.toast(`${perk.name} finished`, 'Time for another one', 'info'); endPerk(); } }
-    if (state === 'opening') { t += dt; bus.doorsWant = true; if (bus.doorF > 0.6 || t > 2.5) stepOut(); return; }
+    if (state === 'opening') { t += dt; bus.doorsWant = true; climb.step(dt); if (climb.on ? pressSkip() : bus.doorF > 0.6 || t > 2.5) { climb.stop(); stepOut(); } return; }
     still = Math.abs(bus.speed) < 0.15 && bus.throttle < 0.05 ? still + dt : 0; const can = g.mode === 'drive' && !bus.hold;
     if (g.shift.route) { if ((scan -= dt) <= 0) { scan = 0.25; held = still > 0 && (atLight() || behindCar()); } if (moved !== g.shift.route && bus.speed > 2) moved = g.shift.route; /* not while somebody is still learning which pedal is which */ idle = held || moved !== g.shift.route || !g.pax.done || bus.doorF > 0.1 ? 0 : Math.min(still, idle + dt); served = still > 0 && bus.doorF > 0.6 && g.pax.done && atStop() ? served + dt : 0; } else { idle = served = 0; moved = null; }
     label(can && (g.shift.route ? served > 2 || idle > 6 : still > 0.8) ? OFF : null);
     // the key works whenever the bus stands, offered or not
     if (can && !(g.coach as { prompt?: Foot['near'] }).prompt && g.input.pressed('use')) once(exit);
   }
+  const pressSkip = () => t > 0.3 && (g.input.pressed('use') || g.input.pressed('jump') || g.input.pressed('ok') || g.input.pressed('door'));
   function onFoot(dt: number) {
     if (g.mode !== 'walk') { api.near = null; if (g.mode === 'title') leftBehind(); return; } if (!me.handle && (tries += dt) > 0.5) { tries = 0; avatar(); }
     let still = true;
     if (state === 'out') { t += dt; if (walk.glide(dt, outX, outZ, outY, wrap(bus.heading - 0.35), 1.9) || t > 1.8) { walk.put(outX, outZ, outY, me.heading); state = 'walk'; } api.near = null; }
-    else if (state === 'boarding') { t += dt; bus.toWorld(bus.spec.width / 2 - 0.2, 0, bus.model.doorOut.front.z, v); if (t < 2 && bus.doorF < 0.55 && Math.hypot(me.x - v.x, me.z - v.z) < 1.4) me.speed = 0; else if (walk.glide(dt, v.x, v.z, bus.y + 0.22, wrap(bus.heading + Math.PI / 2 * -1), 2.3) || t > 4) { aboard(); return; } api.near = null; }
+    else if (state === 'boarding') { t += dt; bus.toWorld(bus.spec.width / 2 - 0.2, 0, bus.model.doorOut.front.z, v); if (t < 2 && bus.doorF < 0.55 && Math.hypot(me.x - v.x, me.z - v.z) < 1.4) me.speed = 0; else if (walk.glide(dt, v.x, v.z, bus.y + 0.22, wrap(bus.heading + Math.PI / 2 * -1), 2.3) || t > 4) { t = 0; climbIn(); return; } api.near = null; }
+    else if (state === 'climb') { t += dt; api.near = null; bus.doorsWant = true; if (pressSkip()) climb.skip(); else climb.step(dt); return; }
     else if (state === 'sit') { sitting(dt); label(state === 'sit' && sat > 0.8 ? STAND : null); }
     else if (state === 'pat') { t += dt; const h = Math.atan2(outX - me.x, outZ - me.z); me.heading = wrap(me.heading + wrap(h - me.heading) * (1 - Math.exp(-9 * dt))); me.speed = 0; kneel = clamp(Math.min(t * 3, (3.2 - t) * 3), 0, 1); if (t > 1 && t - dt <= 1) g.points(5, 'Meow', { x: outX, y: me.y + 0.8, z: outZ }); if (t > 3.2) { state = 'walk'; kneel = 0; } api.near = null; }
     else {
@@ -135,7 +141,7 @@ export function createFoot(g: Game): FootMore {
   const api: FootMore = {
     near: null, exit, enter, serve, stand(x, z, h) { if (g.view !== 'walk') back = g.view; state = 'walk'; seat = null; hazard = false; walk.put(x, z, g.world.groundY(x, z) + 0.1, h); g.view = 'walk'; avatar(); setMode('walk'); }, blips: errands.blips, town, errands, get state() { return state; }, get stuck() { return walk.stuck; }, get why() { return walk.why; },
     update(dt) {
-      if (g.view !== 'walk' && state !== 'bus' && state !== 'opening') leftBehind();
+      if (g.view !== 'walk' && ((state !== 'bus' && state !== 'opening') || (climb.on && g.mode !== 'drive'))) leftBehind();
       if (g.view === 'walk') onFoot(dt); else driving(dt); if (hazard) { hazards(); if (g.view === 'walk') parked(dt); }
       lookT -= dt; if (lookT <= 0) { lookT = 0.25; town.look(); errands.look(); } town.update(dt); errands.update(dt); line.update(g.view === 'walk' || !g.shift.route);
     },

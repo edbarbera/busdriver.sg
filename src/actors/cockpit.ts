@@ -6,6 +6,7 @@ import { makeCanvas } from '../world/canvas';
 import { picture, unflat } from '../world/flat';
 import { part } from '../world/parts';
 import { Screen, WHITE } from './cockpit/atlas';
+import { TERM_H, TERM_W, keySpot, type TermView } from './cockpit/console';
 import { cabFor } from './cockpit/cab';
 import { makeCab } from './cockpit/make';
 import { cabUniforms, glassMaterial, LAMP, solidMaterial, type GlassUniforms } from './cockpit/material';
@@ -19,6 +20,7 @@ export interface CockpitState {
   wiper01: number; rain: number; night: number; clock: string; service: string; nextStop: string;
   /** Seconds, + = late, as in HudState. */
   late: number; pax: number; bell: boolean; horn: boolean;
+  /** On duty the console is the captain's terminal. */ term?: { view: TermView; rev: number };
 }
 export interface Cockpit {
   group: THREE.Group;
@@ -30,6 +32,9 @@ export interface Cockpit {
   jolt(x: number, y: number, z: number): void;
   /** Flash the fare readers. A rise in `pax` does the same. */
   tap(): void;
+  /** The glass of the terminal in the frame of the bus, metres: z comes out of it. */ readonly term: { m: THREE.Matrix4; w: number; h: number };
+  /** A hand goes there and comes back: a key of the terminal by its number, the door button, the parking brake. */ touch(what: number | 'door' | 'brake'): void;
+  /** Is somebody in the seat? Without, there are no arms and legs. */ seat(on: boolean): void;
   /** Glass only, uv 0..1 with u growing to the driver's right. Put a texture in `material.map`; a true mirror image needs u flipped by the texture or the camera. */
   mirrors: { left: THREE.Mesh; right: THREE.Mesh; centre: THREE.Mesh };
   update(dt: number, t: number): void;
@@ -53,6 +58,8 @@ export function createCockpit(kind: BusKind, q: Quality): Cockpit {
   { const p: number[] = [], t: number[] = [], ix: number[] = [], v = new THREE.Vector3(), m = new THREE.Matrix4(); for (const s of built.screens) { const b = p.length / 3; m.fromArray(s.m); for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]]) { v.set((x - 0.5) * s.w, (y - 0.5) * s.h, 0).applyMatrix4(m); p.push(v.x, v.y, v.z); t.push(x ? s.uv.u1 : s.uv.u0, y ? s.uv.v1 : s.uv.v0); } ix.push(b, b + 1, b + 2, b, b + 2, b + 3); }
     sg.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); sg.setAttribute('uv', new THREE.Float32BufferAttribute(t, 2)); sg.setIndex(ix); }
   const screens = new THREE.Mesh(sg, screenMat); screens.frustumCulled = false; cab.add(screens);
+
+  const con = built.screens.reduce((a, b) => (b.w > a.w ? b : a)), glassM = new THREE.Matrix4().fromArray(con.m), term = { m: new THREE.Matrix4().makeTranslation(...c.eye).multiply(glassM), w: con.w, h: con.h };
 
   // mirrors: a plain sky-over-road gradient until someone hangs a live picture in them
   const grad = makeCanvas(64, 128); { const g = grad.getContext('2d')!, f = g.createLinearGradient(0, 0, 0, 128); f.addColorStop(0, '#9fc0de'); f.addColorStop(0.42, '#dfe8ec'); f.addColorStop(0.47, '#5d7a58'); f.addColorStop(0.56, '#6d7173'); f.addColorStop(1, '#4f5254'); g.fillStyle = f; g.fillRect(0, 0, 64, 128); }
@@ -78,7 +85,8 @@ export function createCockpit(kind: BusKind, q: Quality): Cockpit {
     lastWipe = st.wiper01; wipeTex.needsUpdate = true;
   };
   return {
-    group, mirrors,
+    group, mirrors, term, seat(on) { rig.seated = on; },
+    touch(what) { if (typeof what === 'number') { const p = st.term ? keySpot(st.term.view, what) : { x: TERM_W / 2, y: TERM_H / 2 }; rig.touch(1, new THREE.Vector3((p.x / TERM_W - 0.5) * term.w, (0.5 - p.y / TERM_H) * term.h, 0.004).applyMatrix4(glassM)); } else rig.touch(what === 'door' ? 1 : -1, new THREE.Vector3(...built.reach[what])); },
     setWheel(rad) { wheel = rad; },
     setState(s) { if (s.pax > st.pax) flash = 1; st = { ...s }; screen.draw(s); },
     setOrnament(id) { orn.set(id); },

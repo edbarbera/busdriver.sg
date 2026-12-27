@@ -6,8 +6,9 @@ import { clamp } from './dsp.ts';
 import { Engine, type EngineFeed } from './engine.ts';
 import { Mixer, RADIO, type Loop } from './mixer.ts';
 import { BusRadio, type Radio } from './radio.ts';
+import { Passing, type Heard } from './traffic.ts';
 import { HORNS, crashFor, def, loudness, type HornId, type SfxName } from './sfx.ts';
-export type { AmbienceMix, EngineFeed, HornId, Radio, SfxName };
+export type { AmbienceMix, EngineFeed, Heard, HornId, Radio, SfxName };
 
 export interface Audio {
   ctx: AudioContext; out: { voice: GainNode; sfx: GainNode; music: GainNode; master: GainNode };
@@ -21,6 +22,8 @@ export interface Audio {
   /** Keep a looping sound (siren, cross_wait, cross_walk, reverse) going at a place. Call every frame with the same key; it stops by itself when you stop calling. */
   hum(key: string, name: SfxName, x: number, y: number, z: number, gain?: number): void;
   setAmbience(a: AmbienceMix): void;
+  /** The other vehicles, every frame after setListener and setEngine. Picks the nearest four by itself and keeps nothing of the list. */
+  setTraffic(cars: readonly Heard[]): void;
   duck(seconds: number): void; setVolumes(sfx: number, music: number, voice: number): void; pause(on: boolean): void;
   /** Also chooses the horn that 'bus:horn' events sound: horn('otter', false) fits it without a peep. */
   horn(id: HornId, on: boolean): void; radio: Radio;
@@ -29,8 +32,8 @@ export interface Audio {
 const PENTA = [0, 2, 4, 7, 9, 12].map((s) => Math.pow(2, s / 12));
 
 export function createAudio(events: EventBus): Audio {
-  const ctx = new AudioContext({ latencyHint: 'interactive' }), bank = new Bank(), mix = new Mixer(ctx, bank), eng = new Engine(mix), amb = new Ambience(mix), radio = new BusRadio(mix, bank); bank.start();
-  let lx = 0, ly = 0, lz = 0, rx = -1, rz = 0, open = false, paused = false, mode: Mode = 'title', inside = false, fedAt = -1; const parked: EngineFeed = { rpm: 0, load: 0, speed: 0, retarder: 0, electric: false, inside: false, wetRoad: 0 };
+  const ctx = new AudioContext({ latencyHint: 'interactive' }), bank = new Bank(), mix = new Mixer(ctx, bank), eng = new Engine(mix), amb = new Ambience(mix), passing = new Passing(mix), radio = new BusRadio(mix, bank); bank.start();
+  let lx = 0, ly = 0, lz = 0, rx = -1, rz = 0, open = false, paused = false, mode: Mode = 'title', inside = false, fedAt = -1; const parked: EngineFeed = { rpm: 0, load: 0, speed: 0, retarder: 0, electric: false, inside: false, wetRoad: 0, time: 0, steer: 0, wipe: 0, pax: 0 };
   const now = () => ctx.currentTime;
 
   // ---- placing sounds: level by distance, left/right by bearing. No HRTF, no per-sound filter.
@@ -57,21 +60,22 @@ export function createAudio(events: EventBus): Audio {
   let blink = 0, blinkAt = 0, tock = false;
   const tick = () => {
     if (!open) return; const t = now(); radio.pump(); if (paused) return; amb.tick(t, 0.2); if (fedAt >= 0 && t - fedAt > 0.4) eng.feed(parked, t); // nobody at the wheel: let it idle
+    passing.rest(t);
     while (blink && blinkAt < t + 0.25) { mix.shot(tock ? 'tock' : 'tick', inside ? 1 : 0.5, 1, 0, Math.max(t, blinkAt)); tock = !tock; blinkAt = Math.max(t, blinkAt) + 0.36; }
     hums.forEach((h, k) => { if (t - h.seen > 0.5) { mix.end(h, t, 0.15); h.src.onended = () => { h.g.disconnect(); h.pan.disconnect(); }; hums.delete(k); } });
   };
   setInterval(tick, 200);
 
-  const pause = (on: boolean) => { if (on === paused) return; paused = on; const t = now(); mix.world.gain.cancelScheduledValues(t); mix.world.gain.setTargetAtTime(on ? 0 : 1, t, on ? 0.06 : 0.2); radio.hold(on); if (on) horn(hornId, false); };
+  const pause = (on: boolean) => { if (on === paused) return; paused = on; const t = now(); mix.world.gain.cancelScheduledValues(t); mix.world.gain.setTargetAtTime(on ? 0 : 1, t, on ? 0.06 : 0.2); radio.hold(on); if (on) horn(hornId, false); else if (fedAt >= 0) fedAt = t; /* or the next tick takes the bus for abandoned */ };
 
   // ---- events
   const E = events.on.bind(events); let fined = -9;
   E('bus:horn', (e) => horn(hornId, e.on));
   E('bus:door', (e) => bus(e.open ? 'door_open' : 'door_close', e.door === 'front' ? 1 : 0.7, e.door === 'front' ? 1 : 0.96));
-  E('bus:brake', (e) => { if (e.hard > 0.35) bus('brake_squeal', clamp(e.hard, 0, 1), 0.92 + 0.14 * Math.random()); });
+  E('bus:brake', (e) => bus('air_puff', (0.5 + e.hard) * (inside ? 0.7 : 1), 0.86 + 0.16 * Math.random())); // engine.ts knows when the linings squeal
   E('bus:bump', (e) => {
     const v = Math.abs(e.speed), g = loudness(v), hit = (n: SfxName, k = 1) => at(n, e.x, ly, e.z, k * g / Math.max(0.35, inside ? 0.6 : 1));
-    if (e.what === 'kerb') hit('kerb'); else if (e.what === 'prop') { hit(v > 5 || Math.random() < 0.5 ? 'prop' : 'cone'); if (v > 9) hit('crash_small', 0.6); } else if (e.what === 'person') hit('person'); else if (e.what === 'tree') { hit('tree'); if (v > 5) hit(crashFor(v), 0.8); } else { hit(crashFor(e.what === 'building' ? v * 1.2 : v)); if (v > 9) hit('glass'); if (v > 3) hit('kerb', 0.6); }
+    if (e.what === 'kerb') { hit('kerb', 0.9 + 0.2 * Math.random()); bus('creak', g * (inside ? 1.6 : 0.6), 0.88 + 0.2 * Math.random(), 0.16); } else if (e.what === 'prop') { hit(v > 5 || Math.random() < 0.5 ? 'prop' : 'cone'); if (v > 9) hit('crash_small', 0.6); } else if (e.what === 'person') hit('person'); else if (e.what === 'tree') { hit('tree'); if (v > 5) hit(crashFor(v), 0.8); } else { hit(crashFor(e.what === 'building' ? v * 1.2 : v)); if (v > 9) hit('glass'); if (v > 3) hit('kerb', 0.6); }
   });
   E('bus:indicator', (e) => { if (e.side && !blink) { blinkAt = now(); tock = false; } blink = e.side; if (blink) tick(); });
   let duty = false; E('duty:stage', () => { duty = true; }); E('duty:end', () => { duty = false; }); E('mode', (e) => { if (e.mode === 'title') duty = false; });
@@ -101,8 +105,8 @@ export function createAudio(events: EventBus): Audio {
 
   return {
     ctx, out: { voice: mix.voice, sfx: mix.sfx, music: mix.music, master: mix.master }, ready: bank.ready, unlock: wake, radio,
-    setEngine(f) { inside = f.inside; parked.electric = f.electric; if (open && !paused) { fedAt = ctx.currentTime; eng.feed(f, fedAt); } }, engineOn(on) { if (open) eng.power(on, now()); else void bank.ready.then(() => eng.power(on, now())); },
-    setListener(x, y, z, h) { lx = x; ly = y; lz = z; rx = -Math.cos(h); rz = Math.sin(h); }, at, play, hum, setAmbience(a) { amb.set(a); }, duck(s) { mix.duck(s, now()); },
+    setEngine(f) { inside = f.inside; parked.electric = f.electric; parked.time = f.time; if (open && !paused) { fedAt = ctx.currentTime; eng.feed(f, fedAt); } }, engineOn(on) { if (open) eng.power(on, now()); else void bank.ready.then(() => eng.power(on, now())); },
+    setListener(x, y, z, h) { lx = x; ly = y; lz = z; rx = -Math.cos(h); rz = Math.sin(h); }, at, play, hum, setAmbience(a) { amb.set(a); }, setTraffic(cars) { if (open && !paused) passing.feed(cars, lx, ly, lz, rx, rz, inside, now()); }, duck(s) { mix.duck(s, now()); },
     setVolumes(s, m, v) { const c = (x: number) => clamp(x, 0, 1) ** 1.5; mix.sfx.gain.setTargetAtTime(c(s), now(), 0.03); mix.music.gain.setTargetAtTime(c(m), now(), 0.03); mix.voice.gain.setTargetAtTime(c(v), now(), 0.03); }, pause, horn,
   };
 }

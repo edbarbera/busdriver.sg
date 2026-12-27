@@ -89,23 +89,23 @@ const SHOP: ShopItem[] = [
 
 // ---- duty mode
 const T = (a: number, b: number, sec = 0) => a * 3600 + b * 60 + sec;
-const SHORT: DutyPlan = { kind: 'short', signOn: T(21, 50), signOff: T(24, 45), trips: [{ dep: T(22, 20), arr: T(23, 18), last: false }, { dep: T(23, 30), arr: T(24, 26), last: true }] };
+const SHORT: DutyPlan = { kind: 'short', signOn: T(21, 50), signOff: T(24, 45), trips: [{ dep: T(22, 20), arr: T(23, 18), loop: 0, last: false }, { dep: T(23, 30), arr: T(24, 26), loop: 0, last: true }] };
 const PLANS: DutyPlan[] = [SHORT,
-  { kind: 'early', signOn: T(5, 20), signOff: T(13, 40), trips: [[5, 50, 6, 45], [7, 0, 8, 5], [8, 20, 9, 25], [10, 10, 11, 10], [11, 25, 12, 25], [12, 30, 13, 20]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), last: false, rest: i === 2 })) },
-  { kind: 'late', signOn: T(15, 45), signOff: T(24, 45), trips: [[16, 15, 17, 20], [17, 35, 18, 45], [19, 30, 20, 30], [20, 45, 21, 45], [22, 5, 23, 5], [23, 30, 24, 26]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), last: i === 5, rest: i === 1 })) }];
+  { kind: 'early', signOn: T(5, 20), signOff: T(13, 40), trips: [[5, 50, 6, 45], [7, 0, 8, 5], [8, 20, 9, 25], [10, 10, 11, 10], [11, 25, 12, 25], [12, 30, 13, 20]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), loop: 0, last: false, rest: i === 2 })) },
+  { kind: 'late', signOn: T(15, 45), signOff: T(24, 45), trips: [[16, 15, 17, 20], [17, 35, 18, 45], [19, 30, 20, 30], [20, 45, 21, 45], [22, 5, 23, 5], [23, 30, 24, 26]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), loop: 0, last: i === 5, rest: i === 1 })) }];
 const HUDS: Record<string, DutyHud> = {
-  signon: { stage: 'signon', clock: T(21, 50, 12), line: 'Sign on at the desk', due: null, trip: 0, trips: 2, skip: null },
-  check: { stage: 'check', clock: T(21, 56), line: 'Walk round the bus: check the left mirror', due: T(22, 20), trip: 0, trips: 2, skip: null },
-  runout: { stage: 'runout', clock: T(22, 11, 30), line: 'Drive to the first stop, no passengers', due: T(22, 20), trip: 0, trips: 2, skip: null },
-  layover: { stage: 'layover', clock: T(23, 19), line: 'Wait for the last bus', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait' },
-  wait: { stage: 'layover', clock: T(23, 26, 18), line: 'Open the doors and let people on', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait' },
-  overdue: { stage: 'layover', clock: T(23, 31, 25), line: 'Close the doors and leave', due: T(23, 30), trip: 2, trips: 2, skip: null },
-  trip: { stage: 'trip', clock: T(24, 10, 4), line: 'Drive to Dhoby Ghaut Stn', due: T(24, 26), trip: 2, trips: 2, skip: null },
-  leave: { stage: 'trip', clock: T(23, 28, 40), line: 'Departure 23:30', due: T(23, 30), trip: 2, trips: 2, skip: null },
-  break: { stage: 'break', clock: T(18, 52), line: 'Eat something. The rest corner is by the kopi machine', due: T(19, 30), trip: 3, trips: 6, skip: 'Skip the break' },
-  runin: { stage: 'runin', clock: T(24, 28), line: 'Drive back to the yard', due: T(24, 45), trip: 2, trips: 2, skip: null },
-  park: { stage: 'park', clock: T(24, 37), line: 'Park in the bay', due: T(24, 45), trip: 2, trips: 2, skip: null },
-  signoff: { stage: 'signoff', clock: T(24, 41), line: 'Sign off at the desk', due: T(24, 45), trip: 2, trips: 2, skip: null },
+  signon: { stage: 'signon', clock: T(21, 50, 12), line: 'Sign on at the desk', due: null, trip: 0, trips: 2, skip: null, jobs: [] },
+  check: { stage: 'check', clock: T(21, 56), line: 'Walk round the bus: check the left mirror', due: T(22, 20), trip: 0, trips: 2, skip: null, jobs: [] },
+  runout: { stage: 'runout', clock: T(22, 11, 30), line: 'Drive to the first stop, no passengers', due: T(22, 20), trip: 0, trips: 2, skip: null, jobs: [] },
+  layover: { stage: 'layover', clock: T(23, 19), line: 'Wait for the last bus', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait', jobs: [] },
+  wait: { stage: 'layover', clock: T(23, 26, 18), line: 'Open the doors and let people on', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait', jobs: [] },
+  overdue: { stage: 'layover', clock: T(23, 31, 25), line: 'Close the doors and leave', due: T(23, 30), trip: 2, trips: 2, skip: null, jobs: [] },
+  trip: { stage: 'trip', clock: T(24, 10, 4), line: 'Drive to Dhoby Ghaut Stn', due: T(24, 26), trip: 2, trips: 2, skip: null, jobs: [{ id: 'call', key: 'G', text: 'Control is calling: answer', left: 18, of: 26 }, { id: 'air', key: 'B', text: 'Saloon 28°, too warm. Aircon is medium', left: 41, of: 60 }] },
+  leave: { stage: 'trip', clock: T(23, 28, 40), line: 'Departure 23:30', due: T(23, 30), trip: 2, trips: 2, skip: null, jobs: [] },
+  break: { stage: 'break', clock: T(18, 52), line: 'Eat something. The rest corner is by the kopi machine', due: T(19, 30), trip: 3, trips: 6, skip: 'Skip the break', jobs: [] },
+  runin: { stage: 'runin', clock: T(24, 28), line: 'Drive back to the yard', due: T(24, 45), trip: 2, trips: 2, skip: null, jobs: [] },
+  park: { stage: 'park', clock: T(24, 37), line: 'Park in the bay', due: T(24, 45), trip: 2, trips: 2, skip: null, jobs: [] },
+  signoff: { stage: 'signoff', clock: T(24, 41), line: 'Sign off at the desk', due: T(24, 45), trip: 2, trips: 2, skip: null, jobs: [] },
 };
 function sheet(of: string, route: RouteDef): DutyReport {
   const [short, , late] = PLANS, run = (p: DutyPlan, out: number[], back: (number | undefined)[]): DutyPlan => ({ ...p, trips: p.trips.map((t, i) => ({ ...t, left: out[i] === undefined ? undefined : t.dep + out[i], came: back[i] === undefined ? undefined : t.arr + back[i]! })) }), t = blankTotals();

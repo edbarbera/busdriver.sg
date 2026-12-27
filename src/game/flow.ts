@@ -1,7 +1,8 @@
 // Red lights are real, long waits are not fun. When the bus has stood in front of the same junction for a while, the crossing road's green runs out faster, and once ours is green it stays until the bus is through.
+// On a trip of a duty the lights see the bus coming, as the bus priority signals on busy corridors do: the same help, but at once.
 import type { Game } from './api';
 
-const PATIENCE = 8, HASTE = 2 /* extra seconds a second */, HOLD = 16, SIGHT = 120; // seconds standing before the lights help; longest extra green; metres ahead
+const PATIENCE = 8, HASTE = 2 /* extra seconds a second */, KNOWN = 3.5 /* on duty */, HOLD = 16, SIGHT = 120; // seconds standing before the lights help; longest extra green; metres ahead
 
 export interface Flow { update(dt: number): void; /** For tests: seconds stood here, the lights in front (node, heading, junction). */ readonly now: number[] }
 export function createFlow(g: Game): Flow {
@@ -22,8 +23,8 @@ export function createFlow(g: Game): Flow {
     update(dt) {
       const b = g.bus; if (g.mode !== 'drive' || b.hold || b.doorsWant || b.doorF > 0.05) { stood = 0; return; }
       if ((lookT -= dt) <= 0) { lookT = 0.3; const j = ahead(); if (j !== junc) { junc = j; stood = held = green = 0; } }
-      if (Math.abs(b.speed) < 0.6) stood += dt; if (junc < 0 || stood < PATIENCE) return;
-      const mine = W.signalState(node, way); if (mine === 'red') { held = green = 0; if (W.signalState(node, way + Math.PI / 2) === 'green') W.shift[junc] += dt * HASTE; } else if (mine === 'green' && (green += dt) > 3 /* never on the edge of red */ && held < HOLD) { held += dt; W.shift[junc] -= dt; }
+      const known = g.duty.on && g.duty.stage === 'trip'; if (Math.abs(b.speed) < 0.6) stood += dt; if (junc < 0 || (stood < PATIENCE && !known)) return;
+      const mine = W.signalState(node, way); if (mine === 'red') { held = green = 0; if (W.signalState(node, way + Math.PI / 2) === 'green') W.shift[junc] += dt * (known ? KNOWN : HASTE); } else if (mine === 'green' && (green += dt) > 3 /* never on the edge of red */ && held < HOLD) { held += dt; W.shift[junc] -= dt; }
     },
   };
 }

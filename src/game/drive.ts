@@ -8,20 +8,24 @@ import type { OrnamentId } from '../actors/cockpit';
 import { clamp, damp, wrap } from '../core/shared';
 import type { Bus, Game } from './api';
 
-/** Where the engine has nothing left, m/s. With the wind against her she tops out near 118 km/h, and is at 50 in 4 s: no real city bus, much more fun. */
+/** Where the engine has nothing left, m/s. With the wind against her she tops out near 100 km/h; in the night race near 118. */
 const TOP = 160 / 3.6;
+/** m/s2 at the first metre: 50 km/h in 5 s, or in 4 s in the night race. */
+const PULL = 3.3, PULL_RACE = 3.15;
+/** Sideways m/s2: what a held key asks for, what it grows to after a second, and what the full wheel gives. Riders sway up to about 2.5 and complain over 3. */
+const SOFT = 2.2, MORE = 3, FULL = 3.4, LOCK = 0.74 /* the front wheels turn no further, rad */;
 /** km/h at which each gear begins. */
 const GEARS = [0, 13, 26, 40, 57, 78, 104, 135], gearAt = (kmh: number) => Math.min(6, GEARS.findLastIndex((x) => kmh >= x));
-export type Driven = Bus & { update(dt: number): void; glide(x: number, z: number, h: number, v: number, dt: number): void };
+export type Driven = Bus & { /** g.time when somebody who walked or cut in front of the bus was last too close for an ordinary stop. */ fright: number; update(dt: number): void; glide(x: number, z: number, h: number, v: number, dt: number): void };
 const RIM = 3; // metres between the front of the bus and the end of the map
 export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
   const out = { x: 0, z: 0, nx: 0, nz: 0, hit: null as null | string }, v3 = new THREE.Vector3(), loc = { x: 0, z: 0 };
-  let steerIn = 0, pitchV = 0, rollV = 0, heave = 0, heaveV = 0, bodyP = 0, bodyR = 0, accWas = 0, revHold = 0, still = 0, revOk = true, bumpCool = 0, kerbCool = 0, wasL = 0, wasR = 0, shiftT = 0, gearWas = 0, wheelSpin = 0, wiper = 0, blink = 0, wasDark = false, hardWas = 0, slopeP = 0, slopeR = 0, sent = '' as string, airV = 0;
+  let steerIn = 0, pitchV = 0, rollV = 0, heave = 0, heaveV = 0, bodyP = 0, bodyR = 0, accWas = 0, revHold = 0, still = 0, revOk = true, bumpCool = 0, kerbCool = 0, wasL = 0, wasR = 0, shiftT = 0, gearWas = 0, wheelSpin = 0, wiper = 0, blink = 0, aid = 0, taps = 0, doorWas = false, handWas = false, wasDark = false, hardWas = 0, slopeP = 0, slopeR = 0, sent = '' as string, airV = 0;
   const load = (k: BusKind) => { const model = createBusModel(k, q), cab = createCockpit(k, q); model.group.add(cab.group); cab.group.visible = false; model.setLivery(g.save.equip.livery as LiveryId); cab.setOrnament(g.save.equip.ornament as OrnamentId); g.scene.add(model.group); return { model, cab }; };
   const first = load(kind);
   const b: Driven = {
     kind, spec: BUS[kind], model: first.model, cab: first.cab, x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0, speed: 0, slide: 0, yaw: 0, acc: 0, lat: 0, jerk: 0, steer: 0, throttle: 0, brake: 0,
-    doorsWant: false, doorF: 0, doorR: 0, indicator: 0, head: false, kneel: 0, horn: false, hold: false, odo: 0, stuck: 0, rim: Infinity, push: 0,
+    doorsWant: false, doorF: 0, doorR: 0, indicator: 0, head: false, kneel: 0, horn: false, hold: false, odo: 0, stuck: 0, rim: Infinity, push: 0, auto: true, wipers: 0, climb: false, fright: -99,
     toWorld(lx, ly, lz, o) { const s = Math.sin(b.heading), c = Math.cos(b.heading); return o.set(b.x + c * lx + s * lz, b.y + ly, b.z - s * lx + c * lz); },
     toLocal(x, z, o) { const s = Math.sin(b.heading), c = Math.cos(b.heading), dx = x - b.x, dz = z - b.z; o.x = c * dx - s * dz; o.z = s * dx + c * dz; return o; },
     place(x, z, h, y = 0) { b.x = x; b.z = z; b.heading = h; b.y = g.world.groundY(x, z, y); b.speed = b.slide = b.yaw = b.acc = b.lat = 0; b.steer = steerIn = 0; b.doorsWant = false; b.doorF = b.doorR = 0; b.stuck = 0; airV = 0; sync(0); },
@@ -30,24 +34,34 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
     setKind(k) { if (k !== b.kind) { g.scene.remove(b.model.group); b.model.dispose(); b.cab.dispose(); const n = load(k); b.kind = k; b.spec = BUS[k]; b.model = n.model; b.cab = n.cab; } b.model.setLivery(g.save.equip.livery as LiveryId); b.cab.setOrnament(g.save.equip.ornament as OrnamentId); },
     update,
   };
+  /** m/s2 it takes to stop, or to slow down to the car in front, before whoever is in the way of the bus. */
+  function need(v: number) {
+    const S = b.spec, nose = S.wheelbase / 2 + S.frontOverhang, bend = Math.tan(b.steer) / S.wheelbase / 2, s = Math.sin(b.heading), c = Math.cos(b.heading); let n = 0;
+    for (const o of g.traffic.cars) { b.toLocal(o.x, o.z, loc); const dh = Math.abs(Math.cos(o.heading - b.heading)), gap = loc.z - nose - (o.h.length * dh + o.h.width * (1 - dh)) / 2; if (gap < -1 || gap > 45 || Math.abs(o.h.y - b.y) > 3 || Math.abs(loc.x - bend * loc.z * loc.z) > (S.width + o.h.width) / 2) continue; const u = v - Math.max(0, o.speed * Math.cos(o.heading - b.heading)), m = u > 0 ? (u * u) / (2 * Math.max(0.6, gap - 1)) : 0; if (m > n) n = m; if (m > 2.6 && o.speed > 1.5) b.fright = g.time; }
+    for (let d = 1; d < 30; d += 2) { const z = nose + d, x = bend * z * z; if (!g.peds.near(b.x + c * x + s * z, b.z - s * x + c * z, 1.4)) continue; const m = (v * v) / (2 * Math.max(0.6, d - 1.5)); if (m > n) n = m; if (m > 2.6) b.fright = g.time; break; }
+    return n;
+  }
   function update(dt: number) {
-    const S = b.spec, inp = g.input, driving = g.mode === 'drive' && !b.hold, L = S.wheelbase, doorsShut = b.doorF < 0.05 && b.doorR < 0.05; bumpCool -= dt; kerbCool -= dt;
+    const race = !!g.jobs?.closed, S = b.spec, inp = g.input, driving = g.mode === 'drive' && !b.hold, L = S.wheelbase, away = b.doorsWant ? 0.05 : 0.4 /* she rolls while the leaves meet */, doorsShut = b.doorF < away && b.doorR < away; bumpCool -= dt; kerbCool -= dt;
     // ---- controls
     let thr = driving ? inp.throttle : 0, brk = driving ? inp.brake : 1; if (!doorsShut) { if (thr > 0.3 && b.speed < 0.3) b.stuck = 0; thr = 0; brk = Math.max(brk, 0.6); }
     const v = b.speed, av = Math.abs(v), kmh = av * 3.6;
-    let a = 0; const gn = gearAt(kmh), gr = b.kind === 'double' || v < 0 ? 0 : gn < gearWas && gearAt(kmh + 6) >= gearWas ? gearWas /* not down again at once: it hunted up and down at 78 km/h and never got past it */ : gn; if (gr > gearWas && thr > 0.3) { shiftT = 0.26; pitchV -= 0.05; } gearWas = gr; shiftT -= dt; // the gearbox lets go for a moment; the electric double-decker has none
-    if (v > 1) { revOk = false; still = 0; } else if (v < 0.35 && brk < 0.1) revOk = true; else if (!revOk && Math.abs(v) < 0.35 && brk > 0.5 && doorsShut && (still += dt) > 1.1 && g.shift.past?.()) revOk = true; // past the box: keep holding and it comes back by itself. // the pedal that stopped the bus holds it; press again to reverse
-    if (driving && revOk && brk > 0.1 && v < 0.35 && thr < 0.1 && doorsShut) { revHold += dt; if (revHold > 0.28 || v < -0.1) { a = v > -3.2 ? -1.6 * brk : 0; brk = 0; } } else revHold = 0;
-    if (thr > 0) { if (v < -0.2) a += 5 * thr; else { a += thr * 3.15 * (shiftT > 0 ? 0.2 : 1) * Math.max(0, 1 - Math.pow(Math.max(0, v) / TOP, 1.7)) * (S.mass > 15000 ? 0.9 : 1) + b.push * thr; } }
-    if (brk > 0) a -= Math.sign(v) * brk * (5.6 + clamp((av - 14) * 0.09, 0, 1.3)) * (g.env.wet > 0.5 ? 0.85 : 1); if (inp.handbrake && driving) a -= Math.sign(v) * 6.5;
-    a -= Math.sign(v) * (0.22 + 0.0012 * v * v + (thr < 0.05 && av > 1 ? 0.45 : 0)); a -= Math.sin(slopeP) * 7;
+    let a = 0; const gn = gearAt(kmh), gr = b.kind === 'double' || v < 0 ? 0 : gn < gearWas && gearAt(kmh + 6) >= gearWas ? gearWas /* not down again at once: it hunted up and down at 78 km/h and never got past it */ : gn; if (gr > gearWas && thr > 0.3) { shiftT = 0.26; pitchV -= race ? 0.05 : 0.015; } gearWas = gr; shiftT -= dt; // the gearbox lets go for a moment; the electric double-decker has none
+    if (v > 1) { revOk = false; still = 0; } else if (v < 0.35 && brk < 0.1) revOk = true; else if (!revOk && Math.abs(v) < 0.35 && brk > 0.2 && doorsShut && (still += dt) > 1.1 && g.shift.past?.()) revOk = true; // past the box: keep holding and it comes back by itself. // the pedal that stopped the bus holds it; press again to reverse
+    if (driving && revOk && brk > 0.1 && v < 0.35 && thr < 0.1 && doorsShut) { revHold += dt; if (revHold > 0.28 || v < -0.1) { a = v > -3.2 ? -1.6 * Math.min(1, brk * 3.4) /* a key gives a third of the pedal */ : 0; brk = 0; } } else revHold = 0;
+    if (thr > 0) { if (v < -0.2) a += 3.5 * thr; else { a += thr * (race ? PULL_RACE : PULL) * (shiftT > 0 ? (race ? 0.2 : 0.55) : 1) * Math.max(0, 1 - Math.pow(Math.max(0, v) / TOP, 1.7)) * (S.mass > 15000 ? 0.94 : 1) + b.push * thr; } }
+    // brakes. The helper of a modern bus: a foot on the pedal and too little room for an ordinary stop, and she brakes as hard as it takes
+    const hand = inp.handbrake && driving, full = 5.6 + clamp((av - 14) * 0.09, 0, 1.3), tight = driving && !race && v > 2 && (brk > 0.12 || hand) ? need(v) : 0; aid = damp(aid, tight > 2.6 ? Math.min(1, (tight * 1.12) / full) : 0, 12, dt); if (aid > 0.05 && brk > 0.12) brk = Math.max(brk, aid);
+    if (brk > 0 || hand) { let d = Math.min(brk * full + (hand ? (race ? 6.5 : 5) : 0), race ? 14 : 7.2); if (brk < 0.65 && !hand) d *= 0.45 + 0.55 * clamp(av / 1.2, 0, 1); /* the last half metre: easing off, so nobody nods */ a -= Math.sign(v) * d * (g.env.wet > 0.5 ? 0.85 : 1); }
+    a -= Math.sign(v) * (0.22 + 0.0012 * v * v + (thr < 0.05 && av > 1 ? 0.45 : 0)); a -= Math.sin(slopeP) * (thr > 0.05 && slopeP > 0 && !race ? 4.4 : 7) /* the low gear: a softer engine must still get up every ramp and deck */;
     const surf = g.world.surface(b.x, b.z, b.y); if (surf === 'grass') a -= Math.sign(v) * Math.min(av, 3) * 0.32;
     { const B = g.world.bounds, sh = Math.sin(b.heading), ch = Math.cos(b.heading), n = S.wheelbase / 2 + S.frontOverhang; b.rim = Math.max(0, Math.min(Math.abs(sh) < 0.15 ? 1e9 : (sh > 0 ? B.maxX - b.x : b.x - B.minX) / Math.abs(sh), Math.abs(ch) < 0.15 ? 1e9 : (ch > 0 ? B.maxZ - b.z : b.z - B.minZ) / Math.abs(ch)) - n - RIM - 0.4); if (b.rim < 90) { const to = b.rim + n + RIM + 0.4; if (g.world.beyond(b.x, b.z) || g.world.beyond(b.x + sh * to, b.z + ch * to)) b.rim = Infinity; } if (v > 0.3 && b.rim < 70) { const need = (v * v) / (2 * Math.max(0.25, b.rim - 0.5)); if (need > 2.4 || b.rim < 0.8) a = Math.min(a, -Math.max(3.5, Math.min(9, need * 1.05))); } } // she stops by herself before the gate
     let nv = v + a * dt; if (brk > 0 || inp.handbrake || thr < 0.05) if (v !== 0 && Math.sign(nv) !== Math.sign(v) && revHold === 0) nv = 0; if (av < 0.05 && thr < 0.05 && revHold < 0.28) nv = 0; b.speed = nv;
-    // ---- steering: quick at walking pace, calm at speed
-    const maxA = Math.min(0.74, Math.atan((L * 3.4) / Math.max(1, nv * nv))), want = (driving ? -inp.steer : 0) * maxA; // input: + = right; wheels: + = left
-    const rate = Math.abs(want) < Math.abs(steerIn) ? 1.9 : 0.95; steerIn += clamp(want - steerIn, -rate * dt, rate * dt); b.steer = clamp(steerIn, -maxA - 0.05, maxA + 0.05);
-    const yaw = (nv * Math.tan(b.steer)) / L; b.yaw = damp(b.yaw, yaw, 9, dt); b.slide = damp(b.slide, 0, 2.6, dt);
+    // ---- steering: everything at walking pace, calm at speed. The wheels follow the hand at once; what is slow about a bus is her length
+    const lock = (lat: number) => Math.min(LOCK, Math.atan((L * lat) / Math.max(1, nv * nv))), maxA = lock(FULL), want = (driving ? -inp.steer : 0) * maxA; // input: + = right; wheels: + = left
+    inp.feel.steer = race ? 1 : lock(SOFT) / maxA; inp.feel.more = race ? 1 : lock(MORE) / maxA; inp.feel.brake = race ? 1 : 0.52 /* with the drag about 3.7 m/s2: just under what the riders call firm */;
+    const rate = want * steerIn < 0 || Math.abs(want) < Math.abs(steerIn) ? 2.8 : 1.7; steerIn += clamp(want - steerIn, -rate * dt, rate * dt); b.steer = clamp(steerIn, -maxA - 0.05, maxA + 0.05);
+    const yaw = (nv * Math.tan(b.steer)) / L; b.yaw = damp(b.yaw, yaw, 24, dt); b.slide = damp(b.slide, 0, 2.6, dt);
     // rear axle follows the heading, the middle swings
     const h0 = b.heading, h1 = h0 + b.yaw * dt, hm = (h0 + h1) / 2; let rx = b.x - (Math.sin(h0) * L) / 2, rz = b.z - (Math.cos(h0) * L) / 2;
     rx += Math.sin(hm) * nv * dt + Math.cos(hm) * b.slide * dt; rz += Math.cos(hm) * nv * dt - Math.sin(hm) * b.slide * dt; let nx = rx + (Math.sin(h1) * L) / 2, nz = rz + (Math.cos(h1) * L) / 2; b.heading = wrap(h1);
@@ -82,12 +96,14 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
     void kmh; sync(dt);
   }
   function sync(dt: number) {
-    const m = b.model, inside = g.view === 'cockpit' && (g.mode === 'drive' || g.mode === 'menu'); m.group.position.set(b.x, b.y, b.z); m.group.rotation.set(-slopeP, b.heading, slopeR, 'YXZ'); m.group.updateMatrixWorld();
-    const dark = g.env.night > (wasDark ? 0.25 : 0.4) || g.env.rain > (wasDark ? 0.3 : 0.55); if (dark !== wasDark) { wasDark = dark; b.head = dark; } // the lamps look after themselves; L still overrides
+    const m = b.model, inside = b.climb || (g.view === 'cockpit' && (g.mode === 'drive' || g.mode === 'menu')), av0 = Math.abs(b.speed); m.group.position.set(b.x, b.y, b.z); m.group.rotation.set(-slopeP, b.heading, slopeR, 'YXZ'); m.group.updateMatrixWorld();
+    const dark = g.env.night > (wasDark ? 0.25 : 0.4) || g.env.rain > (wasDark ? 0.3 : 0.55); if (dark !== wasDark) { wasDark = dark; if (b.auto) b.head = dark; } // the lamps look after themselves; L still overrides
     blink = (blink + dt * 1.5) % 1; const on = blink < 0.55; m.setDoors(b.doorF, b.doorR); m.setSteer(b.steer); m.setRoll(wheelSpin); m.setBody(bodyP, bodyR + b.kneel * -0.035, heave - b.kneel * 0.05); m.setLights({ head: b.head, brake: b.brake > 0.05 || (g.mode !== 'drive' && b.speed < 0.6), indicator: b.indicator, blink: on, reverse: b.speed < -0.1, saloon: g.env.night > 0.3 || g.env.rain > 0.5 });
-    if (g.env.rain > 0.04) wiper = (wiper + dt * (0.55 + g.env.rain * 0.7)) % 1; else if (wiper > 0) wiper = wiper + dt * 0.8 >= 1 ? 0 : wiper + dt * 0.8; const w01 = 0.5 - 0.5 * Math.cos(wiper * Math.PI * 2); m.setWiper(w01); m.setView(inside ? 'cab' : 'outside'); b.cab.group.visible = inside;
+    const wipe = b.auto ? (g.env.rain > 0.04 ? 0.55 + g.env.rain * 0.7 : 0) : [0, 0.6, 1.15][b.wipers];
+    if (wipe) wiper = (wiper + dt * wipe) % 1; else if (wiper > 0) wiper = wiper + dt * 0.8 >= 1 ? 0 : wiper + dt * 0.8; const w01 = 0.5 - 0.5 * Math.cos(wiper * Math.PI * 2); m.setWiper(w01); m.setView(inside ? 'cab' : 'outside'); b.cab.group.visible = inside;
     if (inside) { const r = g.shift.route, kmh = Math.abs(b.speed) * 3.6, gear = b.speed < -0.1 ? 'R' : kmh < 0.5 ? 'N' : 'D' + (1 + gearAt(kmh)), e = g.world.nearestEdge(b.x, b.z, 20, undefined, b.y); b.cab.setWheel(b.steer * 9.5); b.cab.jolt(b.lat, 0, b.acc);
-      b.cab.setState({ speed: kmh, limit: e?.edge.speed ?? 50, rpm: rpm(), gear, airBar: 8.2 - b.brake * 0.6, doorF: b.doorF > 0.05, doorR: b.doorR > 0.05, indicator: b.indicator, blink: on, head: b.head, wiper01: w01, rain: g.env.rain, night: g.env.night, clock: clock(g.env.hour), service: r?.service ?? 'OFF', nextStop: r ? g.world.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]].name : 'Not in service', late: g.shift.late, pax: g.pax.aboard, bell: g.pax.wantOff > 0, horn: b.horn }); b.cab.update(dt, g.time); }
+      b.cab.setState({ speed: kmh, limit: e?.edge.speed ?? 50, rpm: rpm(), gear, airBar: 8.2 - b.brake * 0.6, doorF: b.doorF > 0.05, doorR: b.doorR > 0.05, indicator: b.indicator, blink: on, head: b.head, wiper01: w01, rain: g.env.rain, night: g.env.night, clock: clock(g.env.hour), service: r?.service ?? 'OFF', nextStop: r ? g.world.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]].name : 'Not in service', late: g.shift.late, pax: g.pax.aboard, bell: g.pax.wantOff > 0, horn: b.horn, term: g.duty?.term });
+      const T = g.duty?.term, seated = !b.climb, hand = g.input.handbrake && av0 < 0.5; b.cab.seat(seated); if (T && T.taps !== taps) { taps = T.taps; b.cab.touch(T.last); } if (b.doorsWant !== doorWas) b.cab.touch('door'); if (hand && !handWas) b.cab.touch('brake'); doorWas = b.doorsWant; handWas = hand; b.cab.update(dt, g.time); }
   }
   const clock = (h: number) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
   const rpm = () => { const k = Math.abs(b.speed) * 3.6, gear = gearAt(k), t = (k - GEARS[gear]) / (GEARS[gear + 1] - GEARS[gear]); return clamp(0.12 + (gear ? 0.25 + 0.45 * t : 0.5 * t) * (0.6 + 0.4 * b.throttle) + b.throttle * 0.12, 0.1, 1); };

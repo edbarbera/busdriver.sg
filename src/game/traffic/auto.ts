@@ -16,12 +16,12 @@ export interface Auto extends Car, Thing {
   zf: number; zr: number; nose: number; heavy: boolean; bike: boolean; bus: boolean;
   /** Must follow these ways (edge * 2 + direction) wherever they lead on: a racing driver of a job. */ way?: Set<number>;
   // temper
-  pace: number; gapT: number; acc: number; brk: number; gapS: number; silent: boolean; kind70: boolean; home: number;
+  pace: number; /** Seconds until he notices that he can go. */ react: number; gapT: number; acc: number; brk: number; gapS: number; silent: boolean; kind70: boolean; home: number;
   // where it is on the lanes
   plan: Seg[]; at: number; s: number; lat: number; latV: number; latT: number; /** Metres beside the line after being pushed off it; fades while driving. */ ox: number; oz: number; /** Police by hand: how far it turns off its aim to get round things. */ swerve: number; wx: number; wz: number; slope: number;
   // what it has decided, refreshed some ten times a second
-  tick: number; gap: number; gapV: number; gap0: number; line: number; cap: number; why: Why; blk: Thing | null; near: Auto[]; held: number; sure: Seg[]; dodge: Thing | null;
-  want: -1 | 0 | 1; wantT: number; coolT: number; halt: Halt | null; lastStop: number; leave: number; stuck: number; still: number; yieldT: number; greenT: number; honkT: number; flashT: number; waitT: number; pauseT: number; back: number; /** seconds it still leaves the bus the room it backed out of */ room: number; tries: number; force: number; gaveT: number; hardT: number; filter: number; doneT: number; sign: -1 | 0 | 1; mate: number;
+  tick: number; /** Acceleration now; it changes only so fast. */ ax: number; /** What is left of `react`. */ wake: number; gap: number; gapV: number; /** ... and how hard the one in front brakes. */ gapA: number; gap0: number; line: number; cap: number; why: Why; blk: Thing | null; near: Auto[]; held: number; sure: Seg[]; dodge: Thing | null;
+  want: -1 | 0 | 1; wantT: number; coolT: number; halt: Halt | null; lastStop: number; leave: number; stuck: number; still: number; /** Seconds since something touched him and kept him from moving, counted down. */ shut: number; /** Moves over fast: the lane in front is blocked. */ brisk: boolean; yieldT: number; greenT: number; honkT: number; flashT: number; waitT: number; pauseT: number; back: number; /** seconds it still leaves the bus the room it backed out of */ room: number; tries: number; force: number; gaveT: number; hardT: number; filter: number; doneT: number; sign: -1 | 0 | 1; mate: number;
 }
 
 const TAU = Math.PI * 2;
@@ -38,8 +38,13 @@ export function overlap(ax: number, az: number, as: number, ac: number, al: numb
   d = dx * bc - dz * bs; p = bw + al * s + aw * c - Math.abs(d); if (p <= 0) return 0; if (p < best) { best = p; push.x = d < 0 ? -bc : bc; push.z = d < 0 ? bs : -bs; }
   return best;
 }
-/** Intelligent driver model: acceleration for speed v, wished speed v0, a gap to something that moves with u. */
-export function follow(v: number, v0: number, gap: number, u: number, s0: number, T: number, a: number, b: number): number {
+/** Stood for so long without a good reason that he folds the mirrors in and squeezes through: a knot of cars must not hold for ever. */
+export const squeezes = (c: Auto) => c.still > 18;
+
+/** Intelligent driver model: acceleration for speed v, wished speed v0, a gap to something that moves with u and itself speeds up or brakes with ua. */
+export function follow(v: number, v0: number, gap: number, u: number, s0: number, T: number, a: number, b: number, ua = 0): number {
   const free = v0 > 0.1 ? 1 - Math.pow(v / v0, 4) : -4; if (gap > 1e5) return a * Math.max(-2, free);
-  const s = s0 + Math.max(0, v * T + (v * (v - u)) / (2 * Math.sqrt(a * b))), g = Math.max(0.05, gap); return a * Math.max(-9, Math.min(free, 1 - (s / g) * (s / g)));
+  const s = s0 + Math.max(0, v * T * (0.7 + 0.03 * Math.min(10, v)) /* a queue that starts keeps closer */ + (v * (v - u)) / (2 * Math.sqrt(a * b))), g = Math.max(0.05, gap), idm = a * Math.max(-9, Math.min(free, 1 - (s / g) * (s / g))); if (idm > -1) return idm;
+  // somebody who moves in close in front is no emergency as long as he does not brake: then only ease off (the "constant acceleration" part of the enhanced model)
+  const al = Math.min(ua, a), cah = u * (v - u) <= -2 * g * al ? (v * v * al) / Math.max(0.1, u * u - 2 * g * al) : al - (v > u ? ((v - u) * (v - u)) / (2 * g) : 0); return idm >= cah ? idm : 0.01 * idm + 0.99 * (cah + b * Math.tanh((idm - cah) / b));
 }

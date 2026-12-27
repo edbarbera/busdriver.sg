@@ -113,7 +113,7 @@ let serial = 0; const NONE = new Float32Array(0);
 export class Cast {
   readonly souls: Soul[] = []; readonly cars: Car[] = []; readonly bikes: CarHandle[] = []; private keys: string[] = []; private things: { o: THREE.Object3D; off?: () => void }[] = []; private loc = { x: 0, z: 0 }; private solids: string[] = []; private lump = { x: 0, y: 0, z: 0 } as PersonHandle;
   /** Small things on the road that cars must stop for (otters, cats): x, z pairs. */
-  readonly block: number[] = []; /** How often somebody had to jump out of the way. */ scares = 0;
+  readonly block: number[] = []; /** When the last complaint about that was made: one bus through one group is one complaint. */ private leapt = -99; /** How often somebody had to jump out of the way. */ scares = 0;
   /** Nobody stops for these any more. */ private free = false;
   constructor(private g: Game, private id: string) {}
   /** Is something of this in the way of the bus, or of the cars queueing in front of it? */
@@ -145,7 +145,7 @@ export class Cast {
     for (const s of this.souls) {
       const h = s.h; if (!h.visible || s.rides || h.y > 0.6) continue; let moving = false; const l = b.toLocal(h.x, h.z, this.loc), way = Math.sign(v) || 1, reach = Math.abs(v) * 0.42 + 0.5;
       if (Math.abs(l.x) < half + 0.5 && l.z > rear - (way < 0 ? reach : 0) && l.z < front + (way > 0 ? reach : 0) && (Math.abs(v) > 0.7 || (Math.abs(l.x) < half && l.z < front && l.z > rear))) { // the bus is coming: out of the way, now
-        const inside = Math.abs(l.x) < half && l.z < front + 0.1 && l.z > rear; if (s.fled < 0) { s.sx = l.x === 0 ? 1 : Math.sign(l.x); s.down = Math.abs(v) > 4 || (inside && Math.abs(v) > 2); this.scares++; if (Math.abs(v) > 2.4) { g.say('crash_person_near', voiceOf(h.kind), h); if (inside) { g.events.emit('bus:bump', { speed: Math.min(4, Math.abs(v)), what: 'person', x: h.x, z: h.z }); g.law.fine('knockperson'); } else g.law.add(0.35, 'People jumped for their lives'); } }
+        const inside = Math.abs(l.x) < half && l.z < front + 0.1 && l.z > rear; if (s.fled < 0) { s.sx = l.x === 0 ? 1 : Math.sign(l.x); s.down = Math.abs(v) > 4 || (inside && Math.abs(v) > 2); this.scares++; if (Math.abs(v) > 2.4) { g.say('crash_person_near', voiceOf(h.kind), h); if (inside) { g.events.emit('bus:bump', { speed: Math.min(4, Math.abs(v)), what: 'person', x: h.x, z: h.z }); g.law.fine('knockperson'); } else if (g.time - this.leapt > 6) { this.leapt = g.time; g.law.add(0.35, 'People jumped for their lives'); } } }
         s.fled = 0; const step = inside ? half + 0.55 - Math.abs(l.x) : Math.min(half + 0.95 - Math.abs(l.x), 5.5 * dt); h.x += cs * s.sx * step; h.z -= sn * s.sx * step; h.heading = Math.atan2(cs * s.sx, -sn * s.sx); h.anim = 'run'; h.speed = 5; moving = true;
       } else if (s.fled >= 0) { // sits down hard, gets up, scolds, carries on
         s.fled += dt; h.speed = 0; if (s.down && s.fled < 1.5) h.anim = 'fall'; else if (s.down && s.fled < 4.2) { h.anim = 'angry'; h.heading = Math.atan2(b.x - h.x, b.z - h.z); } else { s.fled = -1; h.anim = s.rest; }

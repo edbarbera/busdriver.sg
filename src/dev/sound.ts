@@ -7,6 +7,7 @@ import { KEYS, LAP, Tuner, make } from '../audio/host';
 import { Mixer } from '../audio/mixer';
 import { STATIONS } from '../audio/music/stations';
 import { chunk } from '../audio/radio';
+import { Passing, type Heard } from '../audio/traffic';
 import { HORNS, SFX, def, type HornId, type SfxName } from '../audio/sfx';
 import { createEvents } from '../core/shared';
 
@@ -18,13 +19,16 @@ AudioBufferSourceNode.prototype.start = function (...a) { this.addEventListener(
 
 /** Pretend bus with a six-speed automatic, for hearing the engine without the game. */
 class Sim {
-  v = 0; gear = 1; rpm = 0; hold = 0; f: EngineFeed = { rpm: 0, load: 0, speed: 0, retarder: 0, electric: false, inside: false, wetRoad: 0 };
+  v = 0; gear = 1; rpm = 0; hold = 0; f: EngineFeed = { rpm: 0, load: 0, speed: 0, retarder: 0, electric: false, inside: false, wetRoad: 0, time: 0, steer: 0, wipe: 0, pax: 0 };
   step(dt: number, gas: number, brake: number) {
-    const top = [0, 3.2, 5.4, 8.2, 11.6, 15.6, 21], f = this.f; this.v = Math.max(0, this.v + (gas * 1.5 * (1 - this.v / 24) - brake * 2.1 - (this.v > 0 ? 0.08 : 0)) * dt); this.hold -= dt;
+    const top = [0, 3.2, 5.4, 8.2, 11.6, 15.6, 21], f = this.f; this.v = Math.max(0, this.v + (gas * 1.5 * (1 - this.v / 24) - brake * 2.1 - (this.v > 0 ? 0.08 : 0)) * dt); this.hold -= dt; f.time += dt;
     const raw = this.v / top[this.gear]; if (this.hold < 0 && raw > 0.93 && this.gear < 6) { this.gear++; this.hold = 0.9; } else if (this.hold < 0 && this.gear > 1 && this.v / top[this.gear - 1] < 0.62) { this.gear--; this.hold = 0.6; }
     const want = Math.max(gas * 0.28 * Math.max(0, 1 - this.v / 2.5), Math.min(1, (this.v / top[this.gear]) * 0.95 - 0.12)); this.rpm += (Math.max(0, want) - this.rpm) * (1 - Math.exp(-dt * 6)); f.rpm = this.rpm; f.load = gas * (this.hold > 0.65 ? 0.25 : 1); f.speed = this.v; f.retarder = this.v > 2 ? brake : 0; return f;
   }
 }
+
+/** A street of pretend traffic: each drives past on a line of its own, comes round again, and waits a moment beside the ear. */
+const street = (kinds: string[]): { cars: Heard[]; move(t: number): void } => { const cars = kinds.map((kind) => ({ x: 0, z: 0, speed: 0, parked: false, h: { kind, y: 0 } })); return { cars, move(t) { cars.forEach((c, i) => { const v = 9 + 2 * i, u = (t + i * 3.1) % (160 / v + 4), at = 80 / v; c.x = i & 1 ? -3.5 : 3.5; c.speed = u < at - 1.5 ? v : u < at ? (v * (at - u)) / 1.5 : u < at + 4 ? 0 : Math.min(v, (u - at - 4) * 3); c.z = u < at ? -(u < at - 1.5 ? v * (at - 0.75 - u) : (v * (at - u) ** 2) / 3) : u < at + 4 ? 0 : 1.5 * Math.min(u - at - 4, v / 3) ** 2 + v * Math.max(0, u - at - 4 - v / 3); }); } }; };
 
 // ---------------------------------------------------------------- offline rendering for the tester
 let bank: Bank | null = null; const kitchen = () => { if (!bank) { bank = new Bank(); for (const k of KEYS) bank.put(k, make(k)); } return bank; };
@@ -45,6 +49,8 @@ const snd = {
   engine: (sec: number, o: Partial<EngineFeed>) => offline(sec, (_c, m) => runEngine(new Engine(m), sec, o)),
   idle: (sec: number, o: Partial<EngineFeed>) => offline(sec, (_c, m) => runEngine(new Engine(m), sec, o, () => [0, 0])),
   place: (sec: number, k: string) => offline(sec, (_c, m) => runPlace(m, sec, PLACES[k], k === 'dawn')),
+  /** Traffic going by, seen from the pavement or from the cab. */
+  traffic: (sec: number, kinds: string[], inside: boolean) => offline(sec, (_c, m) => { const p = new Passing(m), s = street(kinds); for (let t = 0; t < sec; t += 1 / 40) { s.move(t); p.feed(s.cars, 0, 1.6, 0, -1, 0, inside, t); } }),
   station: async (i: number, sec: number, seed = 1, from = 0, song?: number) => { let t: string[] = []; const r = await offline(sec, (c, m) => { t = runRadio(c, m.duckM, i, sec, seed, from, song); }); return { ...r, titles: t }; },
   /** The whole thing: driving in town with the radio on, a stop, taps, a horn, a crash and a line of talk's worth of ducking. */
   drive: (sec: number, inside: boolean) => offline(sec, (c, m) => { runEngine(new Engine(m), sec, { inside }); runPlace(m, sec, { city: 0.8, crowd: 0.3, green: 0.3, inside }); runRadio(c, m.duckM, 2, sec, 4, 3); m.duck(4, 12); for (let i = 0; i < 6; i++) m.shot('tap_adult', 1, 1, 0, 32 + i * 0.7); m.shot('door_open', 1, 1, 0, 31); m.shot('zai', 1, 1, 0, 30.5, m.ui); const h = m.loop('horn_standard', m.world, 20)!; h.g.gain.setValueAtTime(0, 0); h.g.gain.setValueAtTime(HORNS.standard.g, 20); h.g.gain.setValueAtTime(0, 21); h.src.stop(21.1); m.shot('crash_big', 1, 1, 0, 24); }),
@@ -65,6 +71,8 @@ const flip = (to: HTMLElement, text: string, set: (on: boolean) => void) => { le
 
 const bus = row('Bus'); let gas = 0, brake = 0; flip(bus, 'Engine', (on) => audio.engineOn(on)); btn(bus, 'Hold: accelerate', () => (gas = 1), () => (gas = 0)); btn(bus, 'Hold: brake', () => (brake = 1), () => (brake = 0)); flip(bus, 'Electric', (on) => (sim.f.electric = on)); flip(bus, 'Cockpit view', (on) => { sim.f.inside = on; amb.inside = on; }); flip(bus, 'Wet road', (on) => (sim.f.wetRoad = on ? 1 : 0));
 flip(bus, 'Indicator', (on) => events.emit('bus:indicator', { side: on ? 1 : 0 })); btn(bus, 'Reverse', () => (sim.v = -1.5), () => (sim.v = 0));
+flip(bus, 'Wipers', (on) => (sim.f.wipe = on ? 0.6 : 0)); slide(bus, 'wheel', (v) => (sim.f.steer = v * 0.74)); slide(bus, 'passengers', (v) => (sim.f.pax = v * 85));
+const road = street(['sedan', 'bus_single', 'motorbike', 'taxi_blue', 'lorry', 'delivery']); let busy = false; flip(bus, 'Traffic', (on) => (busy = on));
 const horns = row('Horns (hold)'); for (const id of Object.keys(HORNS) as HornId[]) btn(horns, id, () => audio.horn(id, true), () => audio.horn(id, false));
 const radio = row('Radio'); btn(radio, 'On / off', () => audio.radio.toggle()); btn(radio, 'Next station', () => audio.radio.next()); btn(radio, 'Duck 3 s', () => audio.duck(3)); flip(radio, 'Pause', (on) => audio.pause(on));
 const place = row('Place'); for (const k of ['green', 'city', 'water', 'crowd', 'hawker', 'temple', 'night', 'rain'] as const) slide(place, k, (v) => (amb[k] = v)); btn(place, 'Thunder near', () => events.emit('thunder', { dist: 400 })); btn(place, 'Thunder far', () => events.emit('thunder', { dist: 3500 }));
@@ -74,7 +82,7 @@ const hum = row('Placed loops, circling (hold)'); let humming: SfxName | null = 
 
 events.emit('mode', { mode: 'drive' }); audio.setListener(0, 0, 0, 0); let last = performance.now();
 const frame = (t: number) => {
-  const dt = Math.min(0.1, (t - last) / 1000); last = t; audio.setEngine(sim.v < 0 ? { ...sim.f, speed: sim.v } : sim.step(dt, gas, brake)); audio.setAmbience(amb); if (humming) audio.hum('test', humming, Math.sin(t / 900) * 9, 0, Math.cos(t / 900) * 9);
+  const dt = Math.min(0.1, (t - last) / 1000); last = t; audio.setEngine(sim.v < 0 ? { ...sim.f, speed: sim.v } : sim.step(dt, gas, brake)); audio.setAmbience(amb); if (busy) { road.move(t / 1000); audio.setTraffic(road.cars); } if (humming) audio.hum('test', humming, Math.sin(t / 900) * 9, 0, Math.cos(t / 900) * 9);
   info.textContent = `${audio.ctx.state} | ${wired.size} nodes | ${(sim.v * 3.6).toFixed(0)} km/h, gear ${sim.gear} | ${audio.radio.on ? STATIONS[audio.radio.index].name + ': ' + (audio.radio.nowPlaying || '...') : 'radio off'}`; requestAnimationFrame(frame);
 };
 requestAnimationFrame(frame); void audio.ready.then(() => Object.assign(window, { __ready: true, audio, events, sim, drive: (g: number, b: number) => { gas = g; brake = b; }, amb }));

@@ -33,7 +33,7 @@ interface Kept { next: number; first: number; done: Shift['done']; score: number
 export function createShift(g: Game): Shift {
   let track: Track | null = null, plan: Float32Array = new Float32Array(1), phase: 'off' | 'drive' | 'serve' | 'end' = 'off', first = 0, clock = 0, real = 0, moving = false, origin = 0;
   let light = 0, near = -1, scanT = 0, lostT = 0, lost = false, endT = 0, doneT = 0, openT = 0, hintT = 0, shut = false, part = 0, partT = 0, boarded = 0, sx = 0, sz = 0, runT = 0, odo0 = 0, beam: PropRef | null = null, jamT = 0;
-  let slosh = 0, smooth = 0, sum = 0, sumT = 0, chain = 0, chainT = 0, closeT = 0, touchT = 0, shaves = 0, fares = 0, onTime = 0, pace = 0 /* speed when the braking began */, lateSaid = 0, ripple = { brake: 0, turn: 0 };
+  let slosh = 0, smooth = 0, sum = 0, sumT = 0, chain = 0, chainT = 0, closeT = 0, touchT = 0, shaves = 0, fares = 0, onTime = 0, accWas = 0, latWas = 0, fidget = 0 /* m/s3, how much the bus throws about, over a second and a half */, lateSaid = 0, ripple = { brake: 0, turn: 0 };
   let tally = blankTally(), before: Kept | null = null; const close = new Map<Car, number>(), loc = { x: 0, z: 0 }, q = { x: 0, y: 0, z: 0, heading: 0 }, rel = { along: 0, across: 0, angle: 0 }, ahead = { x: 0, z: 0, dist: 0 };
 
   // Every score pop-up in the game goes through here, so this one line keeps all of them out of a duty
@@ -61,12 +61,13 @@ export function createShift(g: Game): Shift {
   const load = () => 0.65 + 0.65 * clamp((g.pax.aboard - g.bus.spec.seats) / Math.max(1, g.bus.spec.stand * 0.6), 0, 1) + 0.15 * clamp(g.pax.aboard / g.bus.spec.seats, 0, 1);
   function spill(n: number) { slosh += n * load() * perk.comfort; smooth = 0; }
   function comfort(dt: number) {
-    const b = g.bus, v = Math.abs(b.speed), brake = -b.acc * Math.sign(b.speed || 1), lat = Math.abs(b.lat); if (brake < 1.5) pace = v;
-    // Pedals on keys and phones are all or nothing: a full stop from 45 km/h is normal driving here, so it is free. From faster, or with the handbrake as well, it is not.
-    const hard = 0.026 * Math.max(0, brake - 3.2) * clamp((pace - 12.8) / 3, 0, 1.3) + 0.09 * Math.max(0, brake - 7.4), turn = 0.05 * Math.max(0, lat - 2.5) * clamp((v - 4) / 6, 0, 1.4), go = 0.03 * Math.max(0, b.acc - 4), n = hard + turn + go;
+    const b = g.bus, v = Math.abs(b.speed), brake = -b.acc * Math.sign(b.speed || 1), lat = Math.abs(b.lat);
+    fidget += ((Math.abs(b.acc - accWas) + Math.abs(b.lat - latWas)) / Math.max(dt, 1e-3) - fidget) * (1 - Math.exp(-dt / 1.5)); accWas = b.acc; latWas = b.lat;
+    // What a held key does is free: a stop with the pedal, a corner with the wheel. It costs to brake harder or bend sharper than that, and to stab at pedals and wheel without end.
+    const hb = Math.max(0, brake - 3.8), hl = v > 4 ? Math.max(0, lat - 2.6) : 0, hard = 0.008 * hb + 0.003 * hb * hb, turn = 0.018 * hl + 0.03 * hl * hl, n = hard + turn + 0.004 * Math.max(0, fidget - 5);
     if (n > 0) { spill(n * dt); ripple.brake += hard * dt; ripple.turn += turn * dt; } else { if (ripple.brake > tally.brakeBy) { tally.brakeBy = ripple.brake; tally.brakeAt = here(); } if (ripple.turn > tally.turnBy) { tally.turnBy = ripple.turn; tally.turnAt = here(); } ripple.brake *= 1 - dt * 2; ripple.turn *= 1 - dt * 2; }
     if (slosh > 0.035 || (slosh > 0.004 && n === 0)) { self.comfort = Math.max(0, self.comfort - slosh); slosh = 0; }
-    const top = 1 - 0.15 * clamp((self.late - tardy()) / 240, 0, 1); // nobody is at ease on a late bus, but it costs little
+    const top = 1 - 0.15 * clamp((self.late - tardy()) / (8 * tardy()), 0, 1); // nobody is at ease on a late bus, but it costs little
     if (n === 0) { if (self.comfort < top) self.comfort = Math.min(top, self.comfort + dt * (v > 2 ? 0.0027 : 0.0015)); else self.comfort = Math.max(top, self.comfort - dt * 0.002); }
     if (v > 2) { sum += self.comfort * dt; sumT += dt; }
     if (v > 4 && n === 0) { smooth += dt; if (smooth > 30) { smooth = 0; g.points(20, 'Smooth driving'); } }
@@ -174,14 +175,14 @@ export function createShift(g: Game): Shift {
       const k = again as Kept | undefined; if (k) from = k.next;
       self.stop(); track = createTrack(g.world, route); plan = timetable(track); first = clamp(from, 0, route.stops.length - 1); self.route = route; self.next = first; self.done = route.stops.map(() => ''); self.result = null; self.late = 0; self.comfort = 1; self.score = 0; self.combo = 0;
       const p = track.project(g.bus.x, g.bus.z, route.stopS[first] - 30); self.along = p.along; self.off = Math.abs(p.off); origin = planAt(Math.min(self.along, route.stopS[first])) - 4; tally = blankTally(); odo0 = g.bus.odo;
-      clock = real = light = scanT = lostT = hintT = slosh = smooth = sum = sumT = chain = chainT = closeT = touchT = shaves = fares = onTime = pace = lateSaid = 0; ripple = { brake: 0, turn: 0 }; moving = lost = false; close.clear();
+      clock = real = light = scanT = lostT = hintT = slosh = smooth = sum = sumT = chain = chainT = closeT = touchT = shaves = fares = onTime = accWas = latWas = fidget = lateSaid = 0; ripple = { brake: 0, turn: 0 }; moving = lost = false; close.clear();
       if (k) { const at = track.project(g.bus.x, g.bus.z, k.along); self.along = at.along; self.off = Math.abs(at.off); first = k.first; self.done = [...k.done]; self.score = k.score; self.combo = k.combo; self.comfort = k.comfort; tally = structuredClone(k.tally); [origin, clock, real, sum, sumT, shaves, fares, onTime, lateSaid] = k.n; moving = true; }
       if (g.duty.on) (g.pax as Partial<PaxPlus>).resume?.(k?.riders ?? []);
-      g.bus.model.setBlind(route.service, stopName(route.to)); g.events.emit('shift:start', { route }); goOn(self.next);
+      if (!g.duty.on /* there the captain sets it */) g.bus.model.setBlind(route.service, stopName(route.to)); g.events.emit('shift:start', { route }); goOn(self.next);
     },
     stop() {
       if (phase !== 'off') { g.save.stats.km += (g.bus.odo - odo0) / 1000; marker(false); objective(null); g.persist(); }
-      phase = 'off'; self.route = null; self.done = []; track = null; g.bus.model.setBlind('', 'Off service'); close.clear();
+      phase = 'off'; self.route = null; self.done = []; track = null; if (!g.duty?.on) g.bus.model.setBlind('', 'Off service'); close.clear();
     },
     update(dt) {
       if (phase === 'off' || !track) return;
@@ -192,7 +193,7 @@ export function createShift(g: Game): Shift {
       const jam = inJam(dt), held = phase === 'drive' && (jam || atRed() || v < 3 && !!g.happen.current || g.view === 'walk' && !!(g.foot as { errands?: { active: string | null } }).errands?.active);
       if (moving) { real += dt; const wait = phase === 'serve' && (doneT < 4 || shut && v < 0.5 && doneT < 8), hold = phase === 'serve' && !shut && doneT > 0 && self.late < -early(); if (hold) clock += dt * (g.duty.on ? 1 : 2); else if (!wait && !held) clock += dt; }
       const due = planAt(phase === 'serve' ? track.route.stopS[self.next] : self.along) - origin; if (g.coach.tutorial && tally.stops + tally.missed.length < 2) clock = due; self.late = g.duty.late ?? clock - due; // in a duty the real timetable counts; no timetable while somebody learns to drive
-      if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > (g.duty.on ? tardy() : 90) && clock > lateSaid) { lateSaid = clock + 150; g.say('boss_late', 'boss'); }
+      if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > (g.duty.on ? tardy() : 90) && clock > lateSaid) { lateSaid = clock + (g.duty.on ? 300 : 150); g.say('boss_late', 'boss'); }
       comfort(dt); if (!g.duty.on) shave(dt); if (phase === 'serve') { serve(dt); return; }
       const S = track.route.stopS, i = self.next, s = stopAt(i), left = S[i] - self.along, away = Math.hypot(s.bx - b.x, s.bz - b.z);
       const empty = !wanted(i), shown = empty && left < 140; // duty: the captain sees that nobody is there

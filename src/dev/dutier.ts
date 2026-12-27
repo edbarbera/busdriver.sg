@@ -8,6 +8,8 @@ import { YARD_LINE } from '../game/duty/way';
 import { free, type P2 } from '../game/foot/util';
 import { createTrack, type Track } from '../game/track';
 import type { RouteDef } from '../core/types';
+import type { PaxPlus } from '../game/pax';
+import type { Tasks } from '../game/duty/tasks';
 import type { Robot } from './robot';
 
 /** helped = the robot could not do it and was put there. */
@@ -15,7 +17,7 @@ export interface DutyLog { stages: { stage: DutyStage; trip: number; clock: stri
 const { game: g, robot } = window as unknown as { game: Game; robot: Robot }, DT = 1 / 30, CELL = 0.5, dir = new THREE.Vector3(), loc = { x: 0, z: 0 };
 const input = g.input as unknown as { steer: number; throttle: number; brake: number; handbrake: boolean; moveX: number; moveY: number; run: boolean };
 const log: DutyLog = { stages: [], trips: [], helped: [], report: null, paid: 0 };
-let since = 0, path: P2[] | null = null, to: P2 | null = null, tapT = 0, still = 0, lates: number[] = [], drove = '', line: RouteDef | null = null;
+let coolT = 0, keyT = 0, since = 0, path: P2[] | null = null, to: P2 | null = null, tapT = 0, still = 0, lates: number[] = [], drove = '', line: RouteDef | null = null;
 
 g.events.on('duty:stage', ({ stage, trip }) => { since = 0; path = to = null; if (stage !== 'park') { drove = ''; robot.on = false; } robot.topSpeed = 46; log.stages.push({ stage, trip, clock: hhmm(g.duty.clock), hour: +g.env.hour.toFixed(2), night: +g.env.night.toFixed(2), cars: g.traffic.cars.length }); });
 g.events.on('duty:end', ({ report }) => { log.report = structuredClone({ ...report, route: { id: report.route.id } }) as unknown as DutyReport; });
@@ -49,17 +51,26 @@ function steer(p: P2, stopAt: number) {
 /** One step: what a captain does now. */
 function act() {
   const D = g.duty, b = g.bus, o = g.objective; since += DT; tapT -= DT; g.input.spent(); if (!D.on || b.hold) return; const n = D.prompt ?? g.foot.near;
+  const tasks = (window as unknown as { __tasks: Tasks }).__tasks, chair = tasks.chair;
   if (g.view === 'walk') {
     if ((g.foot as unknown as { state: string }).state !== 'walk') return; // still on the step of the bus
     if (D.prompt && D.stage !== 'break') { input.moveX = input.moveY = 0; tap(); return; }
     if (D.stage === 'break') { if (D.prompt) { input.moveX = input.moveY = 0; tap(); return; } if (since > 90 && D.hud?.skip) { D.skip(); return; } }
+    if (D.stage === 'trip' && chair.line) { b.toWorld(b.spec.width / 2 + 0.75, 0, b.model.doorOut.rear.z - 1.15, dir); walkTo({ x: dir.x, z: dir.z }, 0.5); return; } // the ramp
     if (D.hud && /Get.*in the bus|back in the bus/.test(D.hud.line) || o?.x === undefined) { if (n && /Drive the bus/.test(n.text)) { input.moveX = input.moveY = 0; tap(); } else walkTo(door(), 0.4); return; }
     walkTo(o as P2, D.stage === 'check' ? 0.3 : 1); return;
   }
+  const T = D.term, paper = D.hud?.jobs.find((j) => j.path && j.left < j.of - 2); // the terminal, one key in half a second, also while driving
+  if (T && (keyT -= DT) <= 0 && (T.at ? T.want !== null : paper)) { keyT = 0.5; if (T.at) T.press(T.want!); else T.toggle(); }
+  if (T?.at && (D.stage === 'check' || D.stage === 'signoff')) { halt(); return; }
+  if (D.prompt && D.stage !== 'trip') { halt(); if (D.prompt.key === 'W') input.throttle = 1; else tap(); return; } // the cab, and the walk through the saloon
   if (D.stage === 'signoff' || D.stage === 'break') { halt(); if (g.foot.near && /Get off/.test(g.foot.near.text)) tap(); return; }
   if (D.stage === 'layover') { halt(); if (D.hud?.skip && since > 2) D.skip(); else if (o?.x !== undefined) steer(o as P2, 3); return; }
-  if (D.stage === 'trip') { if (g.shift.route && drove !== 'trip') { drove = 'trip'; robot.take(createTrack(g.world, g.shift.route), g.shift.next - 1); }
-    const S = g.shift; if (S.route && S.done[S.next] && S.next < S.route.stops.length - 1 && S.late < -25 && b.doorF > 0) { halt(); b.doorsWant = true; } return; } // the robot is done here, but the timetable is not
+  const job = D.hud?.jobs.find((j) => j.of && !j.path && j.key && j.left < j.of - 3); if (job) { if (job.key === 'L') b.head = job.id === 'lamps' ? !b.head : true; else if (job.key === 'H') D.job(job.id); else if (!(job.key === 'B' && (coolT -= DT) > 0)) { coolT = 1; D.key(({ G: 'call', T: 'pa', V: 'wiper', B: 'aircon' } as const)[job.key as 'G']); } } // a captain takes three seconds to see it
+  robot.topSpeed = D.hud?.jobs.some((j) => j.id === 'slow') ? 34 : 46; robot.pass = D.hud?.jobs.some((j) => j.id === 'closed') && !(g.pax as unknown as PaxPlus).wants(g.shift.next) ? g.shift.next : -1;
+  if (D.stage === 'trip' && chair.call) { robot.on = false; drove = ''; halt(); if (D.prompt) tap(); return; }
+  if (D.stage === 'trip') { if (g.shift.route && drove !== 'trip') { drove = 'trip'; robot.take(createTrack(g.world, g.shift.route), g.shift.next - (g.shift.done[g.shift.next] ? 0 : 1)); }
+    const S = g.shift; if (S.route && S.done[S.next] && S.next < S.route.stops.length - 1 && (S.late < -110 || tasks.term.holding) && b.doorF > 0) { halt(); b.doorsWant = true; } return; } // the robot is done here, but the timetable is not
   if (o?.x === undefined) { halt(); return; } const p = o as P2, d = Math.hypot(p.x - b.x, p.z - b.z);
   if (since > 240) { log.helped.push(`put to the place in ${D.stage}`); since = 0; b.place(p.x, p.z, D.stage === 'park' ? g.duty.yard!.bay.h : b.heading); return; }
   if (D.way && (D.way.id === YARD_LINE || d > 60)) { // along the line on the map, as a player does; in the yard slowly, and this brakes for the place itself
@@ -70,8 +81,8 @@ function act() {
 }
 const api = {
   log,
-  /** Begin at trip n (from 1) instead, two minutes before it is called. */
-  async from(n: number) { const k = g.duty.keep() as { stage: string; trip: number; clock: number; me: null; bus: unknown; plan: { trips: { dep: number; left?: number; came?: number }[] }; signedOn: number }, t = k.plan.trips; k.stage = 'layover'; k.trip = n - 1; k.me = null; k.bus = { ...g.duty.yard!.stand }; k.clock = t[n - 1].dep - 210; k.signedOn = t[0].dep - 1200; for (let i = 0; i < n - 1; i++) { t[i].left = t[i].dep; t[i].came = t[i + 1].dep - 600; } await (window as unknown as { onDuty(k: DutyKind, kept: unknown): Promise<void> }).onDuty('short', k); },
+  /** Begin at trip n (from 1) instead, a little before it is called. */
+  async from(n: number) { const k = g.duty.keep() as { stage: string; trip: number; clock: number; me: null; bus: unknown; plan: { trips: { dep: number; left?: number; came?: number }[] }; signedOn: number }, t = k.plan.trips; k.stage = 'layover'; k.trip = n - 1; k.me = null; k.bus = { ...g.duty.yard!.stand }; k.clock = t[n - 1].dep - 420; k.signedOn = t[0].dep - 1200; for (let i = 0; i < n - 1; i++) { t[i].left = t[i].dep; t[i].came = t[i + 1].dep - 600; } await (window as unknown as { onDuty(k: DutyKind, kept: unknown): Promise<void> }).onDuty('short', k); },
   /** Go on until the stage changes, `until` says stop, or so many game seconds have passed. */
   async go(seconds: number, until?: () => boolean) {
     const s0 = g.duty.stage, n0 = g.duty.trip; let t = 0, ms = 0, k = 0;

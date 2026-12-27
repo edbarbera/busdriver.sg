@@ -7,6 +7,7 @@
 //
 // While s.duty is set: 24 hour duty clock and trip in the corner, no points, money or grades. Stage 'trip' keeps the route strip; every other stage has the
 // duty board in its place with DutyHud.line, the one thing to do. In a trip the line shows under the strip, unless it only repeats the next stop ("Drive to ...").
+// DutyHud.jobs are the small jobs beside the driving: a short list on the left, each with its key and a line that runs out.
 // DutyHud.skip shows a button (key N; a pad does it from the pause menu) that calls configure({ onSkip }).
 import './theme.css';
 import './hud.css';
@@ -16,6 +17,7 @@ import { DUTY_ROUTE, TOLERANCE, type DutyHud, type DutyStage } from '../game/dut
 import { clamp } from '../core/shared';
 import { clock, css, esc, flag, h, hhmm, metres, mmss, money, replay, text, stopName } from './dom';
 import { face, ICON, KOPI, MEI, type IconName, stars } from './icons';
+import { TERM_H, TERM_W, keyAt, paintTerm } from '../actors/cockpit/console';
 import { KEY_ACTION } from './touch';
 import { createFullMap, createMini, Directory, type Blip, type Cover } from './map';
 
@@ -39,7 +41,7 @@ export interface Hud {
   setGround(c: Cover): void;
   /** Big street directory. Also opens by M or a tap on the round map, and emits ui:open / ui:close { panel: 'map' }. */
   map(open: boolean): void; readonly mapOpen: boolean;
-  configure(o: { subtitles?: boolean; /** The skip button of a duty was pressed. */ onSkip?(): void }): void;
+  configure(o: { subtitles?: boolean; /** The skip button of a duty was pressed. */ onSkip?(): void; /** A key of the terminal was clicked on the panel. */ onKey?(n: number): void; /** One of the small jobs was clicked. */ onJob?(id: string): void; /** The terminal was clicked while it is put away. */ onTerm?(): void }): void;
 }
 
 const WHO: Record<SpeakerKind, [string, string]> = {
@@ -48,11 +50,13 @@ const WHO: Record<SpeakerKind, [string, string]> = {
 };
 const GRADE: Record<string, [string, string]> = { zai: ['Zai!', 'Perfect stop'], steady: ['Steady', 'Good stop'], can: ['Can lah', 'A bit off'], anyhow: ['Anyhow', 'Very far off'] };
 export const OFFENCE: Record<GameEvents['offence']['kind'], string> = { redlight: 'Beat the red light', speeding: 'Speeding', crash: 'Crash', wrongway: 'Wrong side of the road', pavement: 'Driving on the pavement', knockperson: 'Knocked someone down', 'ran-stop': 'Drove past a passenger' };
-export const STAGE: Record<DutyStage, string> = { signon: 'Sign on', check: 'Walkaround check', runout: 'Off service', layover: 'Layover', trip: 'In service', break: 'Meal break', runin: 'Off service', park: 'Back in the yard', signoff: 'Sign off' };
+export const STAGE: Record<DutyStage, string> = { signon: 'Sign on', check: 'Before leaving', runout: 'Off service', layover: 'Layover', trip: 'In service', break: 'Meal break', runin: 'Off service', park: 'Back in the yard', signoff: 'Sign off' };
 /** What DutyHud.due is, in each stage. */
 const DUE: Record<DutyStage, string> = { signon: 'due', check: 'departs', runout: 'departs', layover: 'departs', trip: 'due', break: 'ends', runin: 'due', park: 'due', signoff: 'due' };
+const NONE: DutyHud['jobs'] = [];
 /** Seconds before a time that matters when the countdown starts. */
 const CLOSE = 600;
+/** Seconds of the duty clock run too fast to be read. */ const min = (s: number) => `${Math.ceil(Math.abs(s) / 60)} min`;
 const PADKEY: Record<string, string> = { door: 'A', use: 'X', camera: 'Y', horn: 'L3', indL: 'LB', indR: 'RB', map: 'View', pause: 'Menu', lights: '↑', kneel: '↓', radio: '→', photo: 'R3', jump: 'A' };
 const TOUCHKEY: Record<string, IconName> = { cam: 'camera', off: 'use', drag: 'look', go: 'pin' };
 
@@ -77,7 +81,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
 <section class="zone"><svg viewBox="-4.1 -10.4 8.2 20.8"><rect x="-4.1" y="-10.4" width="8.2" height="20.8" rx=".5" fill="#3a4043"/><path d="M-4.1 -9.9a.5.5 0 0 1 .5-.5H-2v20.8h-1.6a.5.5 0 0 1-.5-.5z" fill="#b9b2a2"/><path d="M-2 -10.4v20.8" stroke="#f1ede0" stroke-width=".22"/><rect x="-3.9" y="-1.5" width="1.3" height="7.5" rx=".2" fill="#00694c"/>
 <g class="box" fill="none" stroke="#f6c21a"><rect x="-1.65" y="-6.9" width="3.3" height="13.8" stroke-width=".2"/><path d="M-1.65 -6.2h3.3" stroke-width=".5"/></g><g class="busy"><rect x="-1.25" y="-6" width="2.5" height="12" rx=".45" class="bb"/><rect x="-1" y="-5.7" width="2" height="1.1" rx=".25" class="bg"/><path d="M-1.25 -5.2v1.3M-1.25 -.3v1.3" class="bd"/></g></svg>
 <div class="read"><b class="m"></b><span class="say"></span><i class="hold"><i></i></i></div></section>
-<div class="prompt"><span class="k"></span><span class="t"></span></div>
+<div class="term"><canvas width="1024" height="640" aria-label="The captain's terminal"></canvas><small></small></div><button class="termtab" tabindex="-1"><span class="scr"></span><span class="t">Terminal</span><span class="k"></span></button><ul class="jobs" aria-live="polite"></ul><div class="prompt"><span class="k"></span><span class="t"></span></div>
 <div class="hint" role="status"><div class="av">${MEI}</div><div class="bd"><small>Auntie Mei</small><p></p></div><div class="ks"></div></div>
 <div class="choice" role="group" aria-label="Pick a job"><div class="av">${MEI}</div><p></p><div class="opts"></div><i class="left"></i></div>
 <div class="arrow"><i><svg viewBox="0 0 24 24"><path d="M12 2l8.5 17.5L12 15.5 3.5 19.5z" fill="currentColor"/></svg></i><span><b></b><small></small></span></div>
@@ -105,7 +109,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const subs = $('.subs'), hint = $('.hint'), pops = $('.pops'), toasts = $('.toasts'), fx = $('.fx'), stamp = $('.stamp'), deltas = $('.deltas'), bubbles = $('.bubbles');
 
   const dir = new Directory(world, Math.max(48, Math.ceil((innerWidth / 280 + 2) * (innerHeight / 280 + 2)))), round = createMini(dir, mini.firstElementChild as HTMLCanvasElement), full = createFullMap(root, dir, input, events);
-  let blips: Blip[] = [], objBlip: Blip | null = null, all: Blip[] = [], last: HudState | null = null, visible = true, subtitles = true, wide = innerWidth, tall = innerHeight, radioWas = '', radioT0 = 0, cupWas = 1, whyT = 0, hudT = 0, moodWas = 0, objHas = false, dutyWas = false, lineWas = '', skipDev = '', onSkip: (() => void) | null = null;
+  let blips: Blip[] = [], objBlip: Blip | null = null, all: Blip[] = [], last: HudState | null = null, visible = true, subtitles = true, wide = innerWidth, tall = innerHeight, radioWas = '', radioT0 = 0, cupWas = 1, whyT = 0, hudT = 0, moodWas = 0, objHas = false, dutyWas = false, lineWas = '', skipDev = '', onSkip: (() => void) | null = null, onKey: ((n: number) => void) | null = null, onJob: ((id: string) => void) | null = null, onTerm: (() => void) | null = null;
   const merge = () => { const n = objBlip ? [...blips, objBlip] : blips; if (n.length !== all.length || n.some((b, i) => b.x !== all[i].x || b.z !== all[i].z || b.kind !== all[i].kind)) round.touch(); all = n; };
   const measure = () => { wide = innerWidth; tall = innerHeight; round.resize(mini.clientWidth || 150); round.touch(); }; addEventListener('resize', () => requestAnimationFrame(measure)); requestAnimationFrame(measure);
   mini.addEventListener('pointerdown', (e) => { e.preventDefault(); openMap(true); }); // not click: that needs the only finger, and one is on the wheel
@@ -117,7 +121,22 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const canSkip = () => visible && !!onSkip && !!last?.duty?.skip && (last.mode === 'drive' || last.mode === 'walk') && !full.open && !root.querySelector('.ns-menus:not([hidden])');
   skipB.addEventListener('pointerdown', (e) => { e.preventDefault(); if (canSkip()) onSkip!(); });
   addEventListener('keydown', (e) => { if (e.code === 'KeyN' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && canSkip()) onSkip!(); });
+  const jobBox = $('.jobs'), jobs = new Map<string, { el: HTMLElement; text: string; left: number; dev: string }>();
+  function stepJobs(l: DutyHud['jobs']) {
+    for (const [id, j] of jobs) if (!l.some((x) => x.id === id)) { jobs.delete(id); delete j.el.dataset.in; setTimeout(() => j.el.remove(), 260); }
+    for (const x of l) {
+      let j = jobs.get(x.id); if (!j) { j = { el: h('li', '', '<span class="k"></span><span class="t"></span><i></i>', jobBox), text: '', left: -1, dev: '' }; jobs.set(x.id, j); j.el.toggleAttribute('data-click', !!x.key); j.el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (x.key && visible) onJob?.(x.id); }); void j.el.offsetWidth; j.el.dataset.in = '1'; }
+      if (j.dev !== input.device) { j.dev = input.device; j.el.firstElementChild!.innerHTML = glyphs(x.key, KEY_ACTION[x.key], input.device); } if (j.text !== x.text) { j.text = x.text; j.el.children[1].textContent = x.text; }
+      const k = x.of ? Math.round((x.left / x.of) * 100) / 100 : 0; if (k !== j.left) { j.left = k; (j.el.lastElementChild as HTMLElement).style.transform = `scaleX(${k})`; j.el.toggleAttribute('data-soon', x.of > 0 && x.left < 9); }
+    }
+  }
+  // the captain's terminal on the picture, while the real one is out of sight or the bus moves
+  const pad = $('.term'), padIn = flag(pad, 'in'), atCab = flag(el, 'cab'), glass = pad.firstElementChild as HTMLCanvasElement, ink = glass.getContext('2d')!; ink.scale(2, 2); let padRev = -1, padDev = '', atPad = false;
+  glass.addEventListener('pointerdown', (e) => { const T = last?.duty?.term; if (!T || !atPad) return; e.preventDefault(); const b = glass.getBoundingClientRect(), n = keyAt(T.view, ((e.clientX - b.left) / b.width) * TERM_W, ((e.clientY - b.top) / b.height) * TERM_H); if (n !== null) onKey?.(n); });
+  const tab = $<HTMLButtonElement>('.termtab'), tabIn = flag(tab, 'in'), tabCall = flag(tab, 'call'); tab.addEventListener('pointerdown', (e) => { e.preventDefault(); if (visible) onTerm?.(); });
+  function stepPad(T: DutyHud['term']) { tabIn(!!T?.ready && !T.at); tabCall(!!T && T.want !== null); atPad = T?.at === 'pad'; padIn(atPad); atCab(T?.at === 'cab'); if (!T) return; if (padDev !== input.device) { padDev = input.device; pad.lastElementChild!.innerHTML = `Click on it. ${glyphs('Tab', undefined, input.device)} puts it away`; tab.lastElementChild!.innerHTML = glyphs('Tab', undefined, input.device); } if (!atPad) return; if (T.rev !== padRev) { padRev = T.rev; paintTerm(ink, T.view); } }
   function stepDuty(d: DutyHud | null, s: HudState) {
+    stepJobs(d?.jobs ?? NONE); stepPad(d?.term);
     if (!!d !== dutyWas) { dutyWas = !!d; onDuty(dutyWas); objIn(objHas && !d); if (d) { pops.replaceChildren(); deltas.replaceChildren(); stamp.classList.remove('hit'); } }
     if (!d) { boardIn(false); todoIn(false); skipIn(false); return; }
     const riding = d.stage === 'trip' && !!s.route, left = d.due === null ? NaN : d.due - d.clock, close = left <= CLOSE /* however late */, next = s.route ? names[Math.min(s.route.next, names.length - 1)] : '';
@@ -125,11 +144,11 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     // one instruction at a time: while Auntie Mei's card is up the board only says what part of the day it is, and the strip already names the next stop
     const line = cur ? '' : d.line, fresh = line !== lineWas && !!line; lineWas = line;
     boardIn(!riding); todoIn(riding && !!line && !/^(drive to|next stop)\b/i.test(line) && !(next && line.includes(next)));
-    if (riding) { if (line) { todoT(line); todoS(close && left > 0 ? `${mmss(Math.ceil(left))} to go` : ''); } if (fresh) replay(todo, 'pulse'); }
+    if (riding) { if (line) { todoT(line); todoS(close && left > 0 ? `${min(left)} to go` : ''); } if (fresh) replay(todo, 'pulse'); }
     else {
       const def = s.route?.def ?? dutyDef; bTile(def?.service ?? DUTY_ROUTE); if (def) bColour(def.colour);
       const due = d.due !== null && close ? `${DUE[d.stage]} ${hhmm(d.due)}` : ''; bText(line || STAGE[d.stage]); bTop(line ? STAGE[d.stage] + (due && `, ${due}`) : due && due[0].toUpperCase() + due.slice(1)); if (fresh) replay(bLine, 'pulse');
-      bDueIn(d.due !== null); if (d.due !== null) { const over = left <= -1; bTone(!close ? 'far' : over ? 'late' : left <= 60 ? 'early' : 'ok'); bDue(close ? mmss(over ? Math.floor(-left) : Math.ceil(left)) : hhmm(d.due)); bSub(close ? (over ? 'late' : 'to go') : DUE[d.stage]); }
+      bDueIn(d.due !== null); if (d.due !== null) { const over = left <= -1; bTone(!close ? 'far' : over ? 'late' : left <= 60 ? 'early' : 'ok'); bDue(close ? min(left) : hhmm(d.due)); bSub(close ? (over ? 'late' : 'to go') : DUE[d.stage]); }
     }
     skipIn(!!d.skip && !!onSkip); if (d.skip) { skipT(d.skip); if (skipDev !== input.device) { skipDev = input.device; skipB.firstElementChild!.innerHTML = skipDev === 'touch' ? '' : glyphs(skipDev === 'pad' ? 'Esc' : 'N', undefined, input.device); } }
   }
@@ -159,7 +178,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     picked = o?.pick ?? null; card.toggleAttribute('data-in', !!o); el.toggleAttribute('data-choice', !!o); if (!o) return; card.querySelector('p')!.textContent = o.text; const box = card.querySelector('.opts')!; box.textContent = '';
     o.items.forEach((q, i) => { const b = h('button', '', `<kbd class="ns-key"><span>${i + 1}</span></kbd><span><b>${esc(q.text)}</b><small>${esc(q.note)}</small></span>`, box as HTMLElement); b.addEventListener('pointerdown', (e) => { e.preventDefault(); picked?.(i); }); }); const bar = card.querySelector<HTMLElement>('.left')!; bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = `ns-left ${o.secs}s linear both`;
   }
-  addEventListener('keydown', (e) => { const i = ['Digit1', 'Digit2', 'Numpad1', 'Numpad2'].indexOf(e.code); if (i < 0 || e.repeat || !picked || !visible || last?.mode !== 'drive') return; picked(i % 2); });
+  addEventListener('keydown', (e) => { const i = ['Digit1', 'Digit2', 'Numpad1', 'Numpad2'].indexOf(e.code); if (i < 0 || e.repeat || !picked || !visible || (last?.mode !== 'drive' && last?.mode !== 'walk')) return; input.digits.length = 0; /* not for the terminal too */ picked(i % 2); });
 
   // ---- subtitles, toasts, pops
   const lines: { el: HTMLElement; left: number }[] = [];
@@ -214,7 +233,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
       const n = Math.min(r.next, names.length - 1); nm(names[n] ?? ''); dist(metres(r.distToNext));
       for (let i = 0; i < beads.length; i++) beads[i](i === n ? 'next' : r.done[i] || (i < n ? 'past' : ''));
       const seg = n > 0 ? r.def.stopS[n] - r.def.stopS[n - 1] : Math.max(200, r.distToNext), p = n > 0 ? clamp(n - r.distToNext / Math.max(1, seg), n - 1, n) : 0; busX(`${(Math.round(p * GAP * 40) / 40).toFixed(3)}rem 0`); doneW(`${(p * GAP).toFixed(2)}rem`); trackX(`${(-(n > 0 ? n - 1 : 0) * GAP).toFixed(2)}rem 0`);
-      const L = r.late, over = L > (duty ? TOLERANCE.late : 30), under = L < -(duty ? TOLERANCE.early : 30) /* same limits as shift.ts */; lateTone(over ? 'late' : under ? 'early' : 'ok'); late(over || under ? mmss(Math.abs(L) - Math.abs(L) % 5) : 'On'); lateSub(over ? 'late' : under ? 'early' : 'time');
+      const L = r.late, over = L > (duty ? TOLERANCE.late : 30), under = L < -(duty ? TOLERANCE.early : 30) /* same limits as shift.ts */; lateTone(over ? 'late' : under ? 'early' : 'ok'); late(over || under ? (duty ? min(L) : mmss(Math.abs(L) - Math.abs(L) % 5)) : 'On'); lateSub(over ? 'late' : under ? 'early' : 'time');
     } else stripIn(false);
     lamp(s.bell && s.mode === 'drive');
 
@@ -255,6 +274,6 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     },
     setVisible(on) { visible = on; el.toggleAttribute('data-off', !on); if (!on) full.hide(); },
     setBlips(b) { blips = b.slice(); merge(); }, setGround: (c) => dir.setGround(c), map: openMap, choice, get mapOpen() { return full.open; },
-    configure(o) { if (o.onSkip) onSkip = o.onSkip; if (o.subtitles !== undefined) { subtitles = o.subtitles; if (!subtitles) { subs.replaceChildren(); lines.length = 0; lift(); } } },
+    configure(o) { if (o.onSkip) onSkip = o.onSkip; if (o.onKey) onKey = o.onKey; if (o.onJob) onJob = o.onJob; if (o.onTerm) onTerm = o.onTerm; if (o.subtitles !== undefined) { subtitles = o.subtitles; if (!subtitles) { subs.replaceChildren(); lines.length = 0; lift(); } } },
   };
 }
