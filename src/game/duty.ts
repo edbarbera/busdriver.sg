@@ -80,7 +80,7 @@ export function createDuty(g: Game): Duty {
     layover() {
       const t = now(), at = `Departure ${hhmm(t.dep)}${t.last ? ', the last bus' : ''}`; if (clock >= t.dep - READY && !onFoot()) { depart(); return; }
       const here = far(g.bus, yard.stand) < 25 || far(g.bus, firstStop()) < 40;
-      if (onFoot()) say(clock > t.dep - READY - 60 ? 'Get in the bus' : 'Layover', at); else if (here) say('Layover', at); else say('Wait at the stand', at, yard.stand, yard.stand);
+      if (onFoot()) say(clock > t.dep - READY - 60 ? 'Get in the bus' : 'Wait for your time', at); else if (here) say('Wait for your time', at); else say('Wait at the stand', at, yard.stand, yard.stand);
     },
     trip() { if (over) { arrive(); return; } hud.line = g.objective?.text ?? ''; }, // what shift.ts says: the screen shows nothing else in a duty
     break() {

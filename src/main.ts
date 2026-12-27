@@ -1,4 +1,5 @@
 // Start-up and the main loop. Everything else lives in the systems it calls.
+import { inYard } from './world/yard/plan';
 import { createTrack } from './game/track';
 import { dutyRoute, type DutyKind } from './game/duty/api';
 import * as THREE from 'three';
@@ -146,7 +147,7 @@ async function boot() {
   const stalls = world.places.filter((p) => /hawker|kopitiam/.test(p.kind)), kopi = () => stalls.filter((p) => Math.abs(p.x - g.px) < 1500 && Math.abs(p.z - g.pz) < 1500).map((p) => ({ x: p.x, z: p.z, kind: 'food' }));
   const loc = { x: 0, z: 0 }, dir = new THREE.Vector3(), focus = new THREE.Vector3(), half = new THREE.Vector3(1.2, 1.5, 6), mid = new THREE.Matrix4(); let hudT = 0, areaT = 0, blipT = 0;
   function hudState() {
-    const s = g.shift, drive = g.view !== 'walk', e = areaT <= 0 ? world.nearestEdge(g.px, g.pz, 40, undefined, drive ? bus.y : g.me.y) : undefined; if (areaT <= 0) { areaT = 0.5; const road = e?.edge.name || st.road, d = world.district(g.px, g.pz); if (d !== st.district || road !== st.road) events.emit('district', { name: d, road }); st.road = road; st.district = d; st.limit = e?.edge.speed ?? 50; } if (g.jobs.closed) st.limit = 0; // no signs on race night
+    const s = g.shift, drive = g.view !== 'walk', e = areaT <= 0 ? world.nearestEdge(g.px, g.pz, 40, undefined, drive ? bus.y : g.me.y) : undefined; if (areaT <= 0) { areaT = 0.5; const road = e?.edge.name || st.road, d = world.district(g.px, g.pz); if (d !== st.district || road !== st.road) events.emit('district', { name: d, road }); st.road = road; st.district = d; st.limit = g.duty.on && inYard(g.px, g.pz) ? 15 : e?.edge.speed ?? 50; } if (g.jobs.closed) st.limit = 0; // no signs on race night
     const rv = (g.coach as unknown as { reveal?: () => HudState['reveal'] }).reveal?.(); if (rv) Object.assign(st.reveal, rv); else st.reveal.complaint ||= g.law.level > 0.05;
     st.mode = g.mode; st.cameraMode = g.view; st.speed = drive ? Math.abs(bus.speed) * 3.6 : g.me.speed * 3.6; st.heading = drive ? bus.heading : cam.yaw; st.x = g.px; st.z = g.pz; st.hour = g.env.hour; st.rain = g.env.rain; st.money = save.money; st.score = s.score; st.complaint = g.law.level; st.comfort = s.comfort; st.pax = g.pax.aboard + g.jobs.riders; st.cap = bus.spec.seats + bus.spec.stand; st.doorsOpen = bus.doorsWant; st.indicator = bus.indicator; st.bell = g.pax.wantOff > 0;
     if (s.route) { const stop = world.stops[s.route.stops[Math.min(s.next, s.route.stops.length - 1)]], dist = Math.max(0, s.route.stopS[Math.min(s.next, s.route.stops.length - 1)] - s.along); bus.toLocal(stop.bx, stop.bz, loc); const ang = Math.atan2(Math.sin(bus.heading - stop.heading), Math.cos(bus.heading - stop.heading)), sh = Math.sin(stop.heading), ch = Math.cos(stop.heading), dx = bus.x - stop.bx, dz = bus.z - stop.bz, along = dx * sh + dz * ch, across = dz * sh - dx * ch, near = Math.hypot(dx, dz) < 45 && drive;

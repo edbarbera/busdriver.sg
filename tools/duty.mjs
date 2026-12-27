@@ -4,7 +4,7 @@
 import { chromium } from 'playwright-core';
 import { slot, CHROME, ARGS } from './slot.mjs'; await slot();
 const args = process.argv.slice(2), kind = args.find((a) => /^(short|early|late)$/.test(a)) ?? 'short', resume = args.includes('resume'), from = args.find((a) => a.startsWith('from='))?.slice(5) ?? '1', most = +(args.find((a) => a.startsWith('trips='))?.slice(6) ?? 99), BASE = process.env.BASE || 'http://localhost:5180', Q = '&mute&dpr=0.5&tour=0&q=' + (process.env.Q || 'low');
-const b = await chromium.launch({ executablePath: CHROME, headless: false, args: ARGS }), ctx = await b.newContext({ viewport: { width: 640, height: 360 } }), p = await ctx.newPage(); const wrong = [], t0 = Date.now(); let n = 0;
+const b = await chromium.launch({ executablePath: CHROME, headless: false, args: ARGS }), ctx = await b.newContext({ viewport: process.env.OUT ? { width: 1366, height: 768 } : { width: 640, height: 360 } }), p = await ctx.newPage(); const wrong = [], t0 = Date.now(); let n = 0;
 p.on('console', (m) => { if (m.type() === 'error') { wrong.push('console'); if (n++ < 8) console.log('error', m.text().slice(0, 400)); } }); p.on('pageerror', (e) => { wrong.push('page error'); console.log('ERR', e.message.slice(0, 300)); });
 const js = (s) => p.evaluate(s), ready = async () => { await p.waitForFunction('window.__ready===true', null, { timeout: 90000 }); await js(`import('/src/dev/dutier.ts')`); }, sec = () => ((Date.now() - t0) / 1000).toFixed(0) + ' s';
 const hhmm = (t) => `${String(Math.floor(t / 3600) % 24).padStart(2, '0')}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}`, ok = (yes, what, more) => { if (!yes) wrong.push(what); console.log(yes ? 'ok   ' : 'WRONG', what, more === undefined ? '' : JSON.stringify(more)); };
