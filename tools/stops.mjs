@@ -20,10 +20,10 @@ try {
     E.on('score', (e) => log('score', e.why)); E.on('collect', (e) => log('collect', e.id)); E.on('hint', (e) => log('hint', e.id)); E.on('offence', (e) => log('offence', e.kind)); E.on('shift:end', (e) => log('end', { aboard: g.pax.aboard, ...e.result }));
     /** One trip. want(i): stop there? limit: give up after so many stops. */
     window.trip = async (id, hour, no, want, limit = 1e9) => {
-      for (const k in seen) delete seen[k]; g.duty.trip = no; g.law.reset(); g.sky.setHour(hour); await robot.start(id); const R = robot.track.route, n = R.stops.length, idx = R.stops.map((_, i) => i), stops = [...R.stops], stopS = [...R.stopS]; robot.track = { ...robot.track, route: { ...R, stops, stopS } }; // the robot's own list of stops: what it need not serve is taken out just before it would brake
+      for (const k in seen) delete seen[k]; g.duty.trip = no; g.law.reset(); g.duty.clock = hour * 3600; g.sky.setHour(hour); await robot.start(id); const R = robot.track.route, n = R.stops.length, idx = R.stops.map((_, i) => i), stops = [...R.stops], stopS = [...R.stopS]; robot.track = { ...robot.track, route: { ...R, stops, stopS } }; // the robot's own list of stops: what it need not serve is taken out just before it would brake
       let t = 0, most = 0, was = '', done = 0, wait = 0; const asked = [], events = [], onboard = [], crowd = [], left = () => stopS[robot.report.stops.length] - g.shift.along;
       const each = () => {
-        t += 1 / 30; g.sky.setHour((hour + t / 3600) % 24); most = Math.max(most, g.pax.aboard); const now = g.happen.current ?? ''; if (now && now !== was) events.push(`${Math.round(t)}s ${now}`); was = now;
+        t += 1 / 30; g.duty.clock = hour * 3600 + t; /* the sky follows it */ most = Math.max(most, g.pax.aboard); const now = g.happen.current ?? ''; if (now && now !== was) events.push(`${Math.round(t)}s ${now}`); was = now;
         if (!crowd.length && g.pax.waiting(g.world.stops[R.stops[0]])) for (let i = 0; i < n; i++) crowd.push(+g.pax.wants(i));
         const k = robot.report.stops.length, i = idx[k]; if (i !== undefined && i > 0 && i < n - 1 && robot.on && g.shift.next === i && !bus.doorsWant && left() > 0 && left() < 8 + bus.speed * bus.speed / 2.6) { const w = g.pax.wants(i); if (!want(w)) { asked.push([i, w]); idx.splice(k, 1); stops.splice(k, 1); stopS.splice(k, 1); } }
         if (g.shift.next !== onboard.length && onboard.length < n) onboard.push(g.pax.aboard);

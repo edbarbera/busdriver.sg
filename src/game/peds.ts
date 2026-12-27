@@ -104,10 +104,22 @@ export function createPeds(g: Game): Peds & { readonly busy: number; readonly pe
   }
 
   // ---- walking
+  /** Does the straight way from a to b go through the box from -H to H and -K to F? */
+  function cuts(ax: number, az: number, bx: number, bz: number, F: number, K: number, H: number): boolean {
+    const dx = bx - ax || 1e-6, dz = bz - az || 1e-6; let a = (-H - ax) / dx, b = (H - ax) / dx, t0 = Math.max(0, Math.min(a, b)), t1 = Math.min(1, Math.max(a, b)); a = (-K - az) / dz; b = (F - az) / dz; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); return t0 < t1;
+  }
   /** If the straight way to T goes through this box, put T at the corner to go round first. */
   function round(bx: number, bz: number, sn: number, cs: number, F: number, K: number, H: number, x: number, z: number) {
-    const ax = cs * (x - bx) - sn * (z - bz), az = sn * (x - bx) + cs * (z - bz), tx = cs * (T.x - bx) - sn * (T.z - bz), tz = sn * (T.x - bx) + cs * (T.z - bz), dx = tx - ax || 1e-6, dz = tz - az || 1e-6; let a = (-H - ax) / dx, b = (H - ax) / dx, t0 = Math.max(0, Math.min(a, b)), t1 = Math.min(1, Math.max(a, b)); a = (-K - az) / dz; b = (F - az) / dz; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b)); if (t0 >= t1) return;
-    let best = 1e9, cx = 0, cz = 0; for (const sx of [1, -1]) for (const sz of [1, -1]) { const qx = sx * (H + 0.25), qz = sz > 0 ? F + 0.25 : -K - 0.25, sees = sx * ax >= H - 0.05 || (sz > 0 ? az >= F - 0.05 : az <= -K + 0.05), d = Math.hypot(qx - ax, qz - az) + Math.hypot(qx - tx, qz - tz) + (sees ? 0 : 50); if (d < best) { best = d; cx = qx; cz = qz; } }
+    const ax = cs * (x - bx) - sn * (z - bz), az = sn * (x - bx) + cs * (z - bz), tz = sn * (T.x - bx) + cs * (T.z - bz); let tx = cs * (T.x - bx) - sn * (T.z - bz); if (!cuts(ax, az, tx, tz, F, K, H)) return;
+    let cx = 0, cz = tz; const X = H + 0.25, Z0 = -K - 0.25, Z1 = F + 0.25; if (Math.abs(tx) < H && tz < F && tz > -K) { tx = cx = ((Math.abs(ax) >= H - 0.05 ? ax : tx) >= 0 ? 1 : -1) * X; /* it stands on the goal: beside it, then */ }
+    if (!cx || cuts(ax, az, tx, tz, F, K, H)) {
+      let best = 1e9; for (const sx of [1, -1]) for (const sz of [1, -1]) {
+        const qx = sx * X, qz = sz > 0 ? Z1 : Z0, sees = sx * ax >= H - 0.05 || (sz > 0 ? az >= F - 0.05 : az <= -K + 0.05); let rest = Math.hypot(qx - tx, qz - tz);
+        // from there the goal may still be behind the box: over a second corner then. Measured straight through, the corner he stands at would always be the best, and he never left it
+        if (cuts(qx, qz, tx, tz, F, K, H)) { const oz = sz > 0 ? Z0 : Z1; rest = Math.min(2 * X + Math.hypot(qx + tx, qz - tz) + (cuts(-qx, qz, tx, tz, F, K, H) ? 50 : 0), Z1 - Z0 + Math.hypot(qx - tx, oz - tz) + (cuts(qx, oz, tx, tz, F, K, H) ? 50 : 0)); }
+        const d = Math.hypot(qx - ax, qz - az) + rest + (sees ? 0 : 50); if (d < best) { best = d; cx = qx; cz = qz; }
+      }
+    }
     T.x = bx + cs * cx + sn * cz; T.z = bz - sn * cx + cs * cz;
   }
   function step(p: Ped, x: number, z: number, v: number, dt: number) {
