@@ -5,5 +5,6 @@ import { places } from './heartland/places';
 import { cbd } from './heartland/cbd';
 import { housing } from './heartland/housing';
 import { temples } from './heartland/temples';
+import { yard } from '../yard/build';
 
-export const heartland: LandmarkDef[] = [...mosques, ...temples, ...housing, ...cbd, ...places];
+export const heartland: LandmarkDef[] = [...mosques, ...temples, ...housing, ...cbd, ...places, yard];
