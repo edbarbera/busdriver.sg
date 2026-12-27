@@ -1,0 +1,63 @@
+// The contract of duty mode: one captain's day on service 121, from sign-on to sign-off. Types and small shared facts only, no behaviour.
+// duty.ts runs the day and owns the clock; shift.ts stays in charge of one trip; yard.ts knows the places; ui/ shows it; the report reads DutyReport.
+import type { RouteDef, System } from '../../core/types';
+import type { Game } from '../api';
+
+/** The service a duty is driven on. */
+export const DUTY_ROUTE = '121';
+export const dutyRoute = (g: Game): RouteDef => g.world.routes.find((r) => r.id === DUTY_ROUTE) ?? g.world.routes[0];
+
+/** In this order. 'layover', 'trip' and 'break' come round again; 'runout' and 'runin' are off service. */
+export type DutyStage = 'signon' | 'check' | 'runout' | 'layover' | 'trip' | 'break' | 'runin' | 'park' | 'signoff';
+/** short = two trips that end with the last bus. */
+export type DutyKind = 'early' | 'late' | 'short';
+
+/** All times are seconds since midnight of the day the duty began. They go past 86400: the last bus comes back after midnight. */
+export interface DutyTrip { dep: number; arr: number; /** The last bus of the day. */ last: boolean; /** Meal break after this trip. */ rest?: boolean; /** When it really left and came back. */ left?: number; came?: number }
+/** What a duty is made of, before it is driven. */
+export interface DutyPlan { kind: DutyKind; signOn: number; signOff: number; trips: DutyTrip[] }
+
+/** Counted while the duty runs. A run that was cut short counts what was driven. */
+export interface DutyTotals {
+  /** Bus stops served; passed with nobody waiting and no bell; and driven past while somebody wanted the bus. */ served: number; passed: number; missed: string[];
+  /** Departures from timing points (every served stop), and how many were within the tolerance. */ departures: number; onTime: number;
+  /** Mean comfort is comfort / comfortT, 0..1. */ comfort: number; comfortT: number;
+  /** Reasons, with how often. */ complaints: Record<string, number>; /** By GameEvents['offence'] kind. */ offences: Record<string, number>;
+  bumps: number; pax: number; metres: number; /** Dollars. */ pay: number; fines: number;
+}
+export const blankTotals = (): DutyTotals => ({ served: 0, passed: 0, missed: [], departures: 0, onTime: 0, comfort: 0, comfortT: 0, complaints: {}, offences: {}, bumps: 0, pax: 0, metres: 0, pay: 0, fines: 0 });
+/** On time: no more than this early or late, in seconds. */
+export const TOLERANCE = { early: 60, late: 180 } as const;
+
+export interface DutyReport { route: RouteDef; plan: DutyPlan; /** Real times. */ signedOn: number; signedOff: number; totals: DutyTotals }
+
+/** What the screen shows of a duty. */
+export interface DutyHud {
+  stage: DutyStage; /** Seconds since midnight. */ clock: number;
+  /** What to do now, one short line. */ line: string;
+  /** The next time that matters (departure, end of break), or null. */ due: number | null;
+  trip: number /* from 1, 0 before the first */; trips: number;
+  /** Waiting that may be skipped now, with what the button says. */ skip: string | null;
+}
+
+export interface Duty extends System {
+  /** A duty is running: everybody who would do something arcade asks this first. */ readonly on: boolean;
+  readonly stage: DutyStage | null; readonly plan: DutyPlan | null; /** Index into plan.trips of the trip that runs or comes next. */ readonly trip: number;
+  /** Seconds since midnight, 1:1 with real time while a duty runs. */ readonly clock: number;
+  readonly totals: DutyTotals;
+  start(kind: DutyKind, kept?: unknown): Promise<void>; stop(): void;
+  /** Jump over a layover or a break, when DutyHud.skip offers it. */ skip(): void;
+  /** What start() needs to go on from here later, plain JSON. Null when there is nothing to go on with. */ keep(): unknown;
+  /** The one thing the use key does here, or null. */ readonly prompt: null | { key: string; text: string; act(): void };
+  readonly hud: DutyHud | null;
+}
+
+export interface Spot { x: number; z: number; /** Heading. */ h: number }
+/** The places of the invented yard beside Shenton Way Terminal. */
+export interface Yard {
+  /** Where the bus stands at sign-on and at the end. */ bay: Spot;
+  /** Where the captain signs on and off, on foot. */ desk: Spot;
+  /** Where the captain eats, on foot. */ rest: Spot;
+  /** On the road just outside the gate, facing the way traffic goes: the run out starts here, the run in ends here. */ gate: Spot;
+  /** Where the bus waits between trips: layover and break. */ stand: Spot;
+}

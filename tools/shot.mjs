@@ -8,14 +8,14 @@
 //   --keys "w:2000,a:500"  hold keys for ms, in order, before the picture
 //   --timeout ms      wait for window.__ready, default 60000
 // Prints page errors, console errors and window.__stats. Dev server must be up on :5180 (it is). At most 5 run at once; others queue.
-import { chromium } from 'playwright-core'; import { slot } from './slot.mjs';
+import { chromium } from 'playwright-core'; import { slot, CHROME, ARGS } from './slot.mjs';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
 const argv = process.argv.slice(2), opt = { cam: [], eval: [] }, pos = [];
 for (let i = 0; i < argv.length; i++) { const a = argv[i]; if (!a.startsWith('--')) { pos.push(a); continue; } const k = a.slice(2); if (['mobile', 'portrait'].includes(k)) opt[k] = true; else if (k === 'cam' || k === 'eval') opt[k].push(argv[++i]); else opt[k] = argv[++i]; }
 const [url, out] = pos; if (!url || !out) { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 14).join('\n')); process.exit(1); }
 const t0 = Date.now(); await slot();
-const exe = process.env.CHROME || path.join(os.homedir(), '.cache/ms-playwright/chromium-1223/chrome-linux64/chrome');
-const b = await chromium.launch({ executablePath: exe, headless: false, args: ['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--enable-precise-memory-info'] });
+const exe = CHROME;
+const b = await chromium.launch({ executablePath: exe, headless: false, args: [...ARGS, '--autoplay-policy=no-user-gesture-required', '--enable-precise-memory-info'] });
 try {
   let [w, h] = (opt.size || '1280x720').split('x').map(Number), ctxOpt = { viewport: { width: w, height: h } };
   if (opt.mobile) { const v = opt.portrait ? { width: 390, height: 844 } : { width: 844, height: 390 }; ctxOpt = { viewport: v, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' }; }

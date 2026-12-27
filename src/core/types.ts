@@ -1,5 +1,6 @@
 // Shared contract. Owned by the lead. Read docs/CONTRACT.md before changing anything that imports from here.
 import type * as THREE from 'three';
+import type { DutyHud, DutyReport, DutyStage } from '../game/duty/api';
 
 /** Quality tier: low = phones, mid = ordinary laptops, high = good GPUs. */
 export type Tier = 'low' | 'mid' | 'high';
@@ -126,6 +127,8 @@ export interface GameEvents {
   'stop:arrive': { stop: BusStop; grade: 'zai' | 'steady' | 'can' | 'anyhow'; offset: number; /** What was most off, for people to read. */ why?: string };
   'stop:depart': { stop: BusStop; early: boolean; late: number };
   'stop:missed': { stop: BusStop };
+  'stop:passed': { stop: BusStop };              // duty: driven past rightly, nobody waited and nobody rang
+  'duty:stage': { stage: DutyStage; trip: number }; 'duty:end': { report: DutyReport };
   'pax:tap': { kind: 'adult' | 'senior' | 'student' | 'nsf'; ok: boolean };
   'pax:board': { count: number; total: number }; 'pax:alight': { count: number; total: number };
   'pax:bell': {};                                // someone pressed the bell
@@ -207,6 +210,7 @@ export interface HudState {
     distToNext: number; late: number;                    // seconds, + = late, - = early
     zone: null | { along: number; across: number; angle: number; ready: boolean; hold: number }; // metres from perfect; hold 0..1 = boarding progress
   };
+  duty: DutyHud | null;                                  // a duty is running: clock, stage, next departure
   way: RouteDef | null;                                  // the road to where a job sends us
   prompt: null | { key: string; touch: string; text: string };   // the one contextual action, e.g. E / Get off the bus
   reveal: { minimap: boolean; route: boolean; comfort: boolean; complaint: boolean; money: boolean; radio: boolean; collect: boolean }; // progressive disclosure: hide what is false
