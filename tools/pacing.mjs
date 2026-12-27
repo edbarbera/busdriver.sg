@@ -2,9 +2,9 @@
 //   node tools/pacing.mjs [--old] 106 147 ...      needs `npm run dev`. --old = a player who has finished routes before
 // "Something" = a line is spoken, points, a hint card, a stop, a find, a bump, a surprise. Street names do not count.
 import { chromium } from 'playwright-core'; import os from 'node:os'; import path from 'node:path';
-import { slot } from './slot.mjs'; await slot();
+import { slot, CHROME, ARGS } from './slot.mjs'; await slot();
 const args = process.argv.slice(2), old = args.includes('--old'), ids = args.filter((a) => /^\d+$/.test(a)), LONG = 20;
-const exe = process.env.CHROME ?? path.join(os.homedir(), '.cache/ms-playwright/chromium-1223/chrome-linux64/chrome'), b = await chromium.launch({ executablePath: exe, headless: false, args: ['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--mute-audio', '--autoplay-policy=no-user-gesture-required'] });
+const exe = CHROME, b = await chromium.launch({ executablePath: exe, headless: false, args: [...ARGS, '--autoplay-policy=no-user-gesture-required'] });
 await Promise.all(ids.map(async (id) => {
   const p = await (await b.newContext({ viewport: { width: 640, height: 360 } })).newPage(); p.on('pageerror', (e) => console.log(id, 'ERR', e.message)); if (old) await p.addInitScript(`localStorage.setItem('next-stop-lah',JSON.stringify({v:1,routes:{106:{stars:2,best:900,plays:2}},hints:{}}))`);
   await p.goto(`${process.env.BASE || "http://localhost:5180"}/?q=low&route=${id}`); await p.waitForFunction('window.__ready===true', null, { timeout: 90000 }); await p.mouse.click(300, 100); await p.waitForTimeout(1500);

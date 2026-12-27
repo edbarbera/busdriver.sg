@@ -14,6 +14,7 @@
 import './theme.css';
 import './menus.css';
 import type { BusKind, BusStop, EventBus, RouteDef, SaveData, ShiftResult } from '../core/types';
+import type { DutyKind, DutyReport } from '../game/duty/api';
 import type { Action, Input, Nav } from '../core/input';
 import { clamp } from '../core/shared';
 import { calm, esc, h, mmss, money, stopName } from './dom';
@@ -28,12 +29,13 @@ export interface MenuData {
   save: SaveData; routes: RouteDef[]; stops: BusStop[]; sets: AlbumSet[]; /** Newest first. */ photos?: readonly { url: string; title: string; note: string; stars: number }[]; shop: ShopItem[];
   onRoute(id: string): void; onBuy(i: ShopItem): void; onEquip(i: ShopItem): void; onTry?(i: ShopItem): void; onSettings(s: SaveData['settings']): void;
 }
-export interface TitleOptions { save: SaveData; onContinue(): void; onRoute(id: string): void; onFree(): void; /** The night race: shut until the first shift is done, new until it has been raced. */ race?: 'shut' | 'new' | 'open'; onRace?(): void; /** A service was touched: show it. */ onPick?(id: string): void; /** The service in the picture behind the menu. */ now?(): RouteDef | null; next?: RouteDef; /** a shift that was put away half way */ going?: { route: RouteDef; stop: string } }
+export interface TitleOptions { save: SaveData; onContinue(): void; onRoute(id: string): void; onFree(): void; /** Start a duty on 121. */ onDuty?(kind: DutyKind): void; /** The night race: shut until the first shift is done, new until it has been raced. */ race?: 'shut' | 'new' | 'open'; onRace?(): void; /** A service was touched: show it. */ onPick?(id: string): void; /** The service in the picture behind the menu. */ now?(): RouteDef | null; next?: RouteDef; /** a shift that was put away half way */ going?: { route: RouteDef; stop: string } }
 export interface PauseOptions { /** What the restart button says, when it is not a route. */ again?: string; onResume(): void; onRestart?(): void; onRoute(id: string): void; onQuit(): void; note?: string; /** The captain is on foot. */ walk?: boolean }
 export interface Menus {
   setData(d: MenuData): void;
   /** The picture behind the title went on to this service. */ tour(r: RouteDef): void; /** Hands are on the menu: leave it as it is. */ readonly busy: boolean;
   title(o: TitleOptions): void; routes(o?: { onBack?(): void; onPick?(id: string): void }): void; results(r: ShiftResult, route: RouteDef, next: () => void, again: () => void, to?: RouteDef, roam?: () => void, quit?: () => void): void;
+  /** The end of a duty. */ report(r: DutyReport, done: () => void): void;
   pause(o: PauseOptions): void; album(o?: { onBack?(): void }): void; depot(o?: { onBack?(): void }): void; settings(o?: { onBack?(): void }): void;
   loading(p: number, tip: string): void; hide(): void; readonly open: string | null;
 }
@@ -179,5 +181,5 @@ ${row('Perfect stops', `${r.zai} of ${r.stops}`)}${row('On time', pct(r.onTime))
     const S = screen!; p = clamp(p, 0, 1); S.querySelector<HTMLElement>('.lmap')!.style.setProperty('--p', String(p)); S.querySelector('.lmap')!.setAttribute('aria-valuenow', String(Math.round(p * 100))); S.querySelectorAll('.lmap i').forEach((b, i) => b.toggleAttribute('data-on', p >= i / (BEADS - 1) - 0.001)); const t = S.querySelector('p')!; if (t.textContent !== tip) t.textContent = tip;
   }
 
-  return { setData(d) { data = d; if (open === 'title' && lastTitle) title(lastTitle); else if (open === 'pause' && lastPause) pause(lastPause); }, title, tour(r) { if (open === 'title') turn?.(r); }, get busy() { return open !== 'title' || over || performance.now() - touched < 6000; }, routes, results, pause, album, depot, settings, loading, hide, get open() { return open; } };
+  return { setData(d) { data = d; if (open === 'title' && lastTitle) title(lastTitle); else if (open === 'pause' && lastPause) pause(lastPause); }, title, report(_r, done) { done(); }, tour(r) { if (open === 'title') turn?.(r); }, get busy() { return open !== 'title' || over || performance.now() - touched < 6000; }, routes, results, pause, album, depot, settings, loading, hide, get open() { return open; } };
 }

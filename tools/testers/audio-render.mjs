@@ -4,11 +4,11 @@
 // Columns: seconds, peak and RMS in dBFS, LUFS (ffmpeg ebur128; short sounds are padded), spectral centroid in Hz, samples at full scale, DC offset, longest silent gap inside, loop seam (jump at the seam / typical jump).
 import { chromium } from 'playwright-core';
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { spawnSync } from 'node:child_process';
-import { slot } from '../slot.mjs'; await slot();
+import { slot, CHROME, ARGS } from '../slot.mjs'; await slot();
 const argv = process.argv.slice(2), opt = {}; let out = path.join(os.tmpdir(), 'sgbus-audio'); for (let i = 0; i < argv.length; i++) { if (argv[i] === '--no-pics') opt.nopics = true; else if (argv[i].startsWith('--')) { opt[argv[i].slice(2)] = argv[i + 1]; i++; } else out = path.resolve(argv[i]); }
 fs.mkdirSync(out, { recursive: true }); const only = opt.only ? new RegExp(opt.only) : /./, secs = +(opt.secs || 60);
-const exe = process.env.CHROME || path.join(os.homedir(), '.cache/ms-playwright/chromium-1223/chrome-linux64/chrome');
-const b = await chromium.launch({ executablePath: exe, headless: false, args: ['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--enable-precise-memory-info'] });
+const exe = CHROME;
+const b = await chromium.launch({ executablePath: exe, headless: false, args: [...ARGS, '--autoplay-policy=no-user-gesture-required', '--enable-precise-memory-info'] });
 const db = (x) => (x > 1e-7 ? (20 * Math.log10(x)).toFixed(1) : '-inf'), pad = (s, n) => String(s).padStart(n);
 function fftMag(x) { const n = x.length, re = Float64Array.from(x), im = new Float64Array(n); for (let i = 1, j = 0; i < n; i++) { let k = n >> 1; for (; j & k; k >>= 1) j ^= k; j ^= k; if (i < j) [re[i], re[j]] = [re[j], re[i]]; } for (let len = 2; len <= n; len <<= 1) { const a = (-2 * Math.PI) / len; for (let i = 0; i < n; i += len) for (let k = 0; k < len / 2; k++) { const c = Math.cos(a * k), s = Math.sin(a * k), u = i + k, v = u + len / 2, r = re[v] * c - im[v] * s, m = re[v] * s + im[v] * c; re[v] = re[u] - r; im[v] = im[u] - m; re[u] += r; im[u] += m; } } return re.slice(0, n / 2).map((r, i) => Math.hypot(r, im[i])); }
 function measure(ch, sr, seam) {

@@ -130,8 +130,8 @@ async function boot() {
   // ---- loop
   /** The one thing the use key does here: the tow back to the road goes first. */
   let useT = 0, doorT = 0, hornT = 0;
-  const near = () => g.jobs.closed ? (g.jobs.prix as unknown as { prompt: Game['foot']['near'] }).prompt : (g.coach as unknown as { prompt?: Game['foot']['near'] }).prompt ?? g.foot.near;
-  const st: HudState = { mode: 'title', cameraMode: 'chase', speed: 0, limit: 50, heading: 0, x: 0, z: 0, hour: 8, rain: 0, money: 0, score: 0, complaint: 0, comfort: 1, pax: 0, cap: 84, doorsOpen: false, indicator: 0, bell: false, road: '', district: '', route: null, way: null, prompt: null, reveal: { minimap: true, route: true, comfort: true, complaint: false, money: true, radio: true, collect: true }, radio: { on: false, station: '', track: '' }, arrow: null };
+  const near = () => g.duty.prompt ?? (g.jobs.closed ? (g.jobs.prix as unknown as { prompt: Game['foot']['near'] }).prompt : (g.coach as unknown as { prompt?: Game['foot']['near'] }).prompt ?? g.foot.near);
+  const st: HudState = { mode: 'title', cameraMode: 'chase', speed: 0, limit: 50, heading: 0, x: 0, z: 0, hour: 8, rain: 0, money: 0, score: 0, complaint: 0, comfort: 1, pax: 0, cap: 84, doorsOpen: false, indicator: 0, bell: false, road: '', district: '', route: null, way: null, duty: null, prompt: null, reveal: { minimap: true, route: true, comfort: true, complaint: false, money: true, radio: true, collect: true }, radio: { on: false, station: '', track: '' }, arrow: null };
   const stalls = world.places.filter((p) => /hawker|kopitiam/.test(p.kind)), kopi = () => stalls.filter((p) => Math.abs(p.x - g.px) < 1500 && Math.abs(p.z - g.pz) < 1500).map((p) => ({ x: p.x, z: p.z, kind: 'food' }));
   const loc = { x: 0, z: 0 }, dir = new THREE.Vector3(), focus = new THREE.Vector3(), half = new THREE.Vector3(1.2, 1.5, 6), mid = new THREE.Matrix4(); let hudT = 0, areaT = 0, blipT = 0;
   function hudState() {
@@ -142,7 +142,7 @@ async function boot() {
       st.route = { def: s.route, next: s.next, done: s.done, distToNext: dist, late: s.late, zone: near ? { along, across, angle: ang, ready: Math.abs(along) < 2.2 && Math.abs(across) < 0.85 && Math.abs(ang) < 0.14 && Math.abs(bus.speed) < 0.6, hold: g.pax.progress } : null }; } else st.route = null;
     // on foot: to what somebody asked for, else back to the bus; the next stop is no use without it
     const o = drive ? g.objective : ((g.foot as { errands?: { goal: typeof g.objective } }).errands?.goal ?? { text: '', x: bus.x, z: bus.z }), own = !drive && o?.x === bus.x, ld = drive ? (s.route ? s.lead : g.jobs.lead) : null; st.way = drive && !s.route ? g.jobs.way : null; if (o?.x !== undefined && o.z !== undefined) { const dx = (ld ?? o).x! - g.px, dz = (ld ?? o).z! - g.pz, dist = ld ? ld.dist : Math.hypot(dx, dz); let a = cam.yaw - Math.atan2(dx, dz); a = Math.atan2(Math.sin(a), Math.cos(a)); st.arrow = dist > (own ? 24 : 14) ? { angle: a, dist, label: own ? 'Your bus' : '' } : null; } else st.arrow = null;
-    st.signal = drive ? s.signal ?? null : null; const n = near(); st.prompt = n ? { key: n.key, touch: n.text, text: n.text } : null; const R = g.audio?.radio; st.radio.on = !!R?.on; st.radio.station = R ? R.stations[R.index]?.name ?? '' : ''; st.radio.track = R?.nowPlaying ?? '';
+    st.signal = drive ? s.signal ?? null : null; st.duty = g.duty.hud; const n = near(); st.prompt = n ? { key: n.key, touch: n.text, text: n.text } : null; const R = g.audio?.radio; st.radio.on = !!R?.on; st.radio.station = R ? R.stations[R.index]?.name ?? '' : ''; st.radio.track = R?.nowPlaying ?? '';
   }
   let last = performance.now(), ema = 16, ratio = quality.pixelRatio, ratioT = 3; const size = () => { renderer.setSize(innerWidth, innerHeight, false); post?.resize(innerWidth * ratio, innerHeight * ratio); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }; addEventListener('resize', size); size();
   const step = (dt: number) => {
@@ -154,7 +154,7 @@ async function boot() {
       useT -= dt; const n = input.pressed('use') && useT <= 0 ? near() : null; if (n) { if (n !== g.foot.near) useT = 0.7; n.act(); input.spent('use'); } // what takes the place of 'Back to the road' needs a tap of its own
     }
     if (g.mode === 'title') intro.update(dt); if (!intro.rails) bus.update(dt); const f = intro.focus; if (f) { g.px = f.x; g.pz = f.z; } else if (g.view === 'walk') { g.px = g.me.x; g.pz = g.me.z; } else { g.px = bus.x; g.pz = bus.z; }
-    for (const k of ['shift', 'law', 'foot', 'traffic', 'peds', 'pax', 'happen', 'jobs', 'finds', 'coach'] as const) { try { g[k].update(dt, g); } catch (e) { report(k, e); } }
+    for (const k of ['duty', 'shift', 'law', 'foot', 'traffic', 'peds', 'pax', 'happen', 'jobs', 'finds', 'coach'] as const) { try { g[k].update(dt, g); } catch (e) { report(k, e); } }
     captain.update(); fleet.update(dt, g); crowd.update(dt, g);
   };
   const reported = new Set<string>(); function report(k: string, e: unknown) { const m = k + ': ' + (e instanceof Error ? e.message : e); if (!reported.has(m)) { reported.add(m); console.error('system', k, e); } }

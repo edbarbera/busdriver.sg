@@ -5,10 +5,10 @@
 //        [--bus "side,up,ahead>side,up,ahead@fov"]...  relative to the bus (side + = left/kerb)      none = the player's own view; several = OUT-0.png, OUT-1.png ...
 //        [--size 1600x900] [--dpr 1] [--wait 6000] [--walk] (step out of the bus first) [--eval "js"] (printed)  [--gpu] (ms per frame at 1700x860)
 // Compare before and after with the same arguments. At most 2 run at once, to spare the RAM; others queue.
-import { chromium } from 'playwright-core'; import { slot } from './slot.mjs'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
+import { chromium } from 'playwright-core'; import { slot, CHROME, ARGS } from './slot.mjs'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 const a = process.argv.slice(2), o = { cam: [], bus: [], eval: [] }, pos = []; for (let i = 0; i < a.length; i++) { if (!a[i].startsWith('--')) { pos.push(a[i]); continue; } const k = a[i].slice(2); if (['mobile', 'ui', 'walk', 'gpu'].includes(k)) o[k] = true; else if (Array.isArray(o[k])) o[k].push(a[++i]); else o[k] = a[++i]; }
 if (!pos[0]) { console.log(fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 9).join('\n')); process.exit(1); }
-await slot(); const exe = process.env.CHROME || path.join(os.homedir(), '.cache/ms-playwright/chromium-1223/chrome-linux64/chrome'), b = await chromium.launch({ executablePath: exe, headless: false, args: ['--headless=new', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--mute-audio', ...(o.gpu ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])] });
+await slot(); const exe = CHROME, b = await chromium.launch({ executablePath: exe, headless: false, args: [...ARGS, ...(o.gpu ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])] });
 try {
   const [w, h] = (o.gpu ? '1700x860' : o.size || (o.mobile ? '844x390' : '1600x900')).split('x').map(Number), p = await (await b.newContext(o.mobile ? { viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: w, height: h } })).newPage();
   p.on('pageerror', (e) => console.log('PAGE ERROR', e.message)); p.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log('console.' + m.type(), m.text().slice(0, 900)));

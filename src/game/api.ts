@@ -13,6 +13,7 @@ import type { CityWorld } from '../world/world';
 import type { Stream } from '../world/stream';
 import type { Sky } from '../world/sky';
 import type { Situation } from './lines';
+import type { Duty } from './duty/api';
 
 /** The player's bus. Written by drive.ts; others read it, and may set `hold`, `doorsWant`, `indicator`. */
 export interface Bus {
@@ -113,7 +114,7 @@ export interface Game extends Ctx {
   input: Input; hud: Hud; menus: Menus; audio: Audio | null; voices: VoicePlayer | null;
   save: SaveData; persist(): void;
   bus: Bus; me: Me; fleet: Fleet; crowd: Crowd;
-  traffic: Traffic; peds: Peds; pax: Pax; shift: Shift; law: Law; foot: Foot; finds: Finds; coach: Coach; happen: Happen; jobs: Jobs;
+  traffic: Traffic; peds: Peds; pax: Pax; shift: Shift; law: Law; foot: Foot; finds: Finds; coach: Coach; happen: Happen; jobs: Jobs; duty: Duty;
   shop: ShopItem[]; places: Place[];
   /** Where the player is, driving or walking. */
   px: number; pz: number;
