@@ -144,10 +144,10 @@ export function createShift(g: Game): Shift {
   }
 
   function finish(wait: number) { phase = 'end'; endT = wait; marker(false); objective(null); }
-  /** Duty: what was measured on this trip. No stars, no best score, no experience; the day is added up in duty.ts. */
+  /** Duty: what was measured on this trip. No best score, no experience, no pay: duty.ts adds up the day and pays it. The one star says 'not sacked', 0 would end the day. */
   function figures() {
-    const r = self.route!, n = count() - first, gross = Math.round((n + fares * 0.2) * 10) / 10, fines = Math.min(gross, tally.fines), pay = Math.round((gross - fines) * 10) / 10; if (pay) g.money(pay, 'Trip pay'); g.save.stats.pax += tally.pax; g.persist();
-    self.result = { stars: 0, score: 0, money: gross, fines, onTime: tally.stops ? onTime / tally.stops : 1, comfort: sumT > 5 ? sum / sumT : self.comfort, zai: tally.zai, stops: tally.stops, pax: tally.pax, time: real, best: false, notes: [] }; g.events.emit('shift:end', { route: r, result: self.result });
+    const r = self.route!; g.save.stats.pax += tally.pax; g.persist();
+    self.result = { stars: 1, score: 0, money: 0, fines: tally.fines, onTime: tally.stops ? onTime / tally.stops : 1, comfort: sumT > 5 ? sum / sumT : self.comfort, zai: tally.zai, stops: tally.stops, pax: tally.pax, time: real, best: false, notes: [] }; g.events.emit('shift:end', { route: r, result: self.result });
   }
   function result() {
     if (g.duty.on) { figures(); return; }
