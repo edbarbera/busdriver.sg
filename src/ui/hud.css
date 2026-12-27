@@ -30,6 +30,16 @@
 .ns-hud .stamp { position: absolute; top: calc(100% + 1.2rem); text-align: center; opacity: 0; --g: var(--oklit); } .ns-hud .stamp b { display: block; font-size: 3.1rem; font-weight: 900; line-height: 1; color: var(--g); } .ns-hud .stamp small { font-size: 1rem; font-weight: 650; }
 .ns-hud .stamp[data-g=steady] { --g: #8fd4ff; } .ns-hud .stamp[data-g=can] { --g: #ffd065; } .ns-hud .stamp[data-g=anyhow] { --g: #ff9a6b; } .ns-hud .stamp.hit { animation: ns-stamp 2.6s both; }
 
+/* ---------- a duty: the same plate as the strip, with the one thing to do */
+.ns-hud .board { width: 100%; display: none; align-items: center; gap: .8rem; padding: .5rem .85rem .5rem .5rem; border-radius: .55rem; background: linear-gradient(#fdfcf6, #ece9de); color: var(--ink); text-shadow: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .22), 0 .35rem 1.1rem rgb(0 0 0 / .32); } .ns-hud .board[data-in] { display: flex; animation: ns-in .35s; } .ns-hud[data-night] .board { filter: brightness(.84); }
+.ns-hud .board .ns-tile { font-size: 1.75rem; min-width: 2.35em; height: 1.8em; flex: none; } .ns-hud .board .mid small { display: block; font-size: .92rem; font-weight: 600; color: #54595a; line-height: 1.2; } .ns-hud .board .mid small:empty { display: none; } .ns-hud .board p { margin: 0; font-size: 1.2rem; font-weight: 750; line-height: 1.2; text-wrap: pretty; } .ns-hud .board p.pulse { animation: ns-in .45s; }
+.ns-hud .board .late { min-width: 4rem; } .ns-hud .board .late:not([data-in]) { display: none; } .ns-hud .board .late[data-tone=far] { background: #dcd9cc; color: var(--ink); }
+.ns-hud[data-duty] .strip:not([data-in]) { display: none; }
+.ns-hud .skip { display: none; pointer-events: auto; align-items: center; gap: .6rem; min-height: 44px; padding: .4rem 1.1rem !important; border-radius: 2rem; background: rgb(var(--tar) / .78) !important; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .3); text-shadow: none; font-size: 1.05rem !important; font-weight: 650 !important; touch-action: none !important; } .ns-hud .skip[data-in] { display: flex; } .ns-hud .skip .k:empty { display: none; } .ns-hud .skip .t { text-box: trim-both cap alphabetic; } .ns-hud .skip:is(:hover, :active) { background: rgb(var(--tar) / .95) !important; }
+.ns-hud .purse .trip:empty { display: none; } .ns-hud[data-duty] .cash { display: none; } .ns-hud[data-duty] .purse .trip { font-size: .98rem; font-weight: 600; } .ns-hud[data-duty] .purse .clock { font-size: 1.7rem; font-weight: 800; line-height: 1; }
+/* no grades on duty: a stop is served or it is not */
+.ns-hud[data-duty] .bead:is([data-g=zai], [data-g=steady], [data-g=can], [data-g=anyhow]) { box-shadow: inset 0 0 0 .4rem var(--c); }
+
 /* ---------- top right */
 .ns-hud .tr { top: var(--gt); right: var(--gr); display: flex; flex-direction: column; align-items: flex-end; gap: .4rem; }
 .ns-hud .purse { display: flex; align-items: baseline; gap: .8rem; translate: 0 -3rem; font-variant-numeric: tabular-nums; } .ns-hud .purse .clock { font-size: .98rem; font-weight: 600; } .ns-hud .cash { font-size: 1.3rem; font-weight: 800; }
@@ -151,3 +161,8 @@ html[data-tray] .ns-hud .kopi { visibility: hidden; }
 .ns-hud[data-hint] .objective { visibility: hidden; } .ns-hud[data-device=touch]:is([data-hint], [data-docking]) .arrow, .ns-hud[data-device=touch]:has(.toasts > *) .arrow { opacity: 0; } .ns-hud[data-device=touch]:has(.toasts > *) .objective { visibility: hidden; } .ns-hud section:has(.strip[data-in]) .objective[data-stop] { display: none; }
 .ns-hud[data-device=touch] .objective { max-width: calc(100vw - 220px); margin-inline: auto; font-size: 1rem; line-height: 1.2; } .ns-hud[data-device=touch] .toasts { margin-top: 2.6rem; }
 @media (orientation: portrait) { .ns-hud[data-device=touch] .stamp { top: calc(100% + 250px); } .ns-hud[data-device=touch] .deltas { top: auto; } /* one full-width line above speed and money */ .ns-hud[data-device=touch] .objective { max-width: calc(100vw - 28px); } .ns-hud[data-device=touch] .objective small { max-width: calc(100vw - 230px); margin-inline: auto; } .ns-hud[data-device=touch][data-docking] .lamp, .ns-hud[data-device=touch]:has(.objective[data-in]:not([data-stop])) .lamp { display: none; } }
+
+/* ---------- a duty on a phone */
+.ns-hud[data-device=touch] .board { padding: 5px 9px 5px 5px; gap: 9px; min-height: 48px; } .ns-hud[data-device=touch] .board .ns-tile { font-size: 20px; } .ns-hud[data-device=touch] .board p { font-size: 15px; } .ns-hud[data-device=touch] .board .mid small { font-size: 12.5px; } .ns-hud[data-device=touch] .board .late { min-width: 46px; }
+.ns-hud[data-device=touch][data-duty] .purse { flex-direction: column-reverse; align-items: flex-end; gap: 3px; } .ns-hud[data-device=touch][data-duty] .purse .clock { display: block; font-size: 20px; } .ns-hud[data-device=touch][data-duty] .purse .trip { font-size: 13px; }
+.ns-hud[data-device=touch] .skip { font-size: 15px !important; } .ns-hud[data-device=touch]:is([data-hint], [data-docking]) .skip, .ns-hud[data-device=touch]:has(.toasts > *) .skip { visibility: hidden; }
