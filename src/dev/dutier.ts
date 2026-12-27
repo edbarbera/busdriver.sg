@@ -16,7 +16,7 @@ export interface DutyLog { stages: { stage: DutyStage; trip: number; clock: stri
 const { game: g, robot } = window as unknown as { game: Game; robot: Robot }, DT = 1 / 30, CELL = 0.5, dir = new THREE.Vector3(), loc = { x: 0, z: 0 };
 const input = g.input as unknown as { steer: number; throttle: number; brake: number; handbrake: boolean; moveX: number; moveY: number; run: boolean };
 const log: DutyLog = { stages: [], trips: [], helped: [], report: null, paid: 0 };
-let since = 0, path: P2[] | null = null, to: P2 | null = null, tapT = 0, still = 0, lates: number[] = [], drove = '', line: RouteDef | null = null;
+let coolT = 0, since = 0, path: P2[] | null = null, to: P2 | null = null, tapT = 0, still = 0, lates: number[] = [], drove = '', line: RouteDef | null = null;
 
 g.events.on('duty:stage', ({ stage, trip }) => { since = 0; path = to = null; if (stage !== 'park') { drove = ''; robot.on = false; } robot.topSpeed = 46; log.stages.push({ stage, trip, clock: hhmm(g.duty.clock), hour: +g.env.hour.toFixed(2), night: +g.env.night.toFixed(2), cars: g.traffic.cars.length }); });
 g.events.on('duty:end', ({ report }) => { log.report = structuredClone({ ...report, route: { id: report.route.id } }) as unknown as DutyReport; });
@@ -62,6 +62,7 @@ function act() {
   if (D.prompt && D.stage !== 'trip') { halt(); if (D.prompt.key === 'W') input.throttle = 1; else tap(); return; } // the cab, and the walk through the saloon
   if (D.stage === 'signoff' || D.stage === 'break') { halt(); if (g.foot.near && /Get off/.test(g.foot.near.text)) tap(); return; }
   if (D.stage === 'layover') { halt(); if (D.hud?.skip && since > 2) D.skip(); else if (o?.x !== undefined) steer(o as P2, 3); return; }
+  const job = D.hud?.jobs.find((j) => j.of && j.left < j.of - 3); if (job) { if (job.key === 'L') b.head = true; else if (!(job.key === 'B' && (coolT -= DT) > 0)) { coolT = 1; D.key(({ G: 'call', T: 'pa', V: 'wiper', B: 'aircon' } as const)[job.key as 'G']); } } // a captain takes three seconds to see it
   if (D.stage === 'trip' && chair.call) { robot.on = false; drove = ''; halt(); if (D.prompt) tap(); return; }
   if (D.stage === 'trip') { if (g.shift.route && drove !== 'trip') { drove = 'trip'; robot.take(createTrack(g.world, g.shift.route), g.shift.next - (g.shift.done[g.shift.next] ? 0 : 1)); }
     const S = g.shift; if (S.route && S.done[S.next] && S.next < S.route.stops.length - 1 && S.late < -25 && b.doorF > 0) { halt(); b.doorsWant = true; } return; } // the robot is done here, but the timetable is not

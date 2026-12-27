@@ -29,7 +29,7 @@ const PA = {
 };
 
 export function createTasks(g: Game, count: () => Count, live: () => boolean): Tasks {
-  let jobs: Job[] = [], trip = false, late = 0, wait = 0, talk = 0 /* seconds until the last call is over */, after: (() => void) | null = null, paT = 0, level = 2, temp = 25, airT = 0, wetT = 0, dryT = 0, darkT = 0, blockT = 0, blockAt = -999, cardT = 0, asking: ((i: number) => void) | null = null, broken: string[] = [], chairs = 0, ringT = 0, recent: string[] = [], stops = 0; const E = g.events, pick = <T>(l: readonly T[]) => l[Math.floor(g.random() * l.length)];
+  let jobs: Job[] = [], trip = false, late = 0, wait = 0, talk = 0 /* seconds until the last call is over */, after: (() => void) | null = null, paT = 0, level = 2, temp = 25, airT = 0, wetT = 0, dryT = 0, darkT = 0, blockT = 0, blockAt = -999, cardT = 0, asking: ((i: number) => void) | null = null, broken: string[] = [], chairs = 0, ringT = 0, lamp = false /* one warning light a trip is enough */, recent: string[] = [], stops = 0; const E = g.events, pick = <T>(l: readonly T[]) => l[Math.floor(g.random() * l.length)];
   const bus = (who: SpeakerKind, line: string) => E.emit('say', { who, line, from: 'bus' }), control = (line: string) => E.emit('say', { who: 'boss', line, from: 'radio' }), grumble = (n: number, why: string) => g.law.add(n, why), work = (name: string, ok: boolean) => count().work(name, ok);
   const chair = createChair(g, { done(ok) { work('Ramp for wheelchairs', ok); if (!ok) grumble(0.4, 'Left a wheelchair behind'); } });
   const has = (id: string) => jobs.some((j) => j.id === id), drop = (j: Job) => { jobs = jobs.filter((x) => x !== j); };
@@ -47,15 +47,15 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
 
   // ---- what can come up, how likely, and when it makes sense
   const EVENTS: { id: string; w: number; when(): boolean; go(): boolean }[] = [
-    { id: 'where', w: 2, when: () => true, go: () => call('121, where are you now?', () => reply(where(), late > 240 ? 'Copy. Don\'t rush. Late is late, but in one piece.' : 'Copy. Carry on, captain.')()) },
-    { id: 'chat', w: 1.4, when: () => true, go: () => call(pick(SMALLTALK)) },
-    { id: 'lost', w: 1.2, when: () => !tasks.lost, go: () => { const what = pick(['umbrella', 'phone', 'shopping bag']); return call(`One passenger says the ${what} is still on your bus. Look for it at the terminal, can?`, () => { tasks.lost = what; reply('I check at the terminal', 'Thank you. They called four times already.')(); }); } },
+    { id: 'where', w: 1.3, when: () => true, go: () => call('121, where are you now?', () => reply(where(), late > 240 ? 'Copy. Don\'t rush. Late is late, but in one piece.' : 'Copy. Carry on, captain.')()) },
+    { id: 'chat', w: 0.8, when: () => true, go: () => call(pick(SMALLTALK)) },
+    { id: 'lost', w: 0.8, when: () => !tasks.lost, go: () => { const what = pick(['umbrella', 'phone', 'shopping bag']); return call(`One passenger says the ${what} is still on your bus. Look for it at the terminal, can?`, () => { tasks.lost = what; reply('I check at the terminal', 'Thank you. They called four times already.')(); }); } },
     { id: 'jam', w: 1, when: () => late > 60, go: () => call('I can see the jam on my screen. Not your fault. Tell your passengers something nice.', () => { speakUp('late', 'Tell them why it takes so long', 'office_m', 'Is this bus moving or is it an exhibition?', 'Nobody said why the bus is late'); }) },
     { id: 'wet', w: 1.5, when: () => g.env.rain > 0.1, go: () => call('Raining now. Brake early, and lights on. My laundry is also out there.') },
     { id: 'move', w: 2, when: () => g.pax.aboard > g.bus.spec.seats * 0.45, go: () => speakUp('move', 'Ask them to move to the back', pick(['auntie', 'makcik', 'office_f']), 'Eh, the back so empty, why everybody stand here?', 'Nobody moves to the back') },
     { id: 'seat', w: 2, when: () => g.pax.aboard > 8, go: () => speakUp('seat', 'Ask for a seat for the ah ma', pick(['akka', 'nsf', 'student_f']), 'Excuse me, this ah ma has nowhere to sit.', 'Nobody gave up a seat') },
     { id: 'loud', w: 2, when: () => g.pax.aboard > 4, go: () => speakUp('loud', 'Loud phone: say something', pick(['uncle', 'pakcik', 'office_m']), 'Whose phone is that? Whole bus also listening to the drama.', 'Loud phone, no captain') },
-    { id: 'lamp', w: 1.1, when: () => true, go: () => { const what = broken[0] ?? pick(['Door sensor', 'Battery charge', 'Washer fluid low']); g.audio?.play('warn_buzzer'); return add('call', 'G', `Warning light: ${what.toLowerCase()}. Tell control`, 40, () => { g.audio?.play('radio_click'); work('Faults reported', true); after = () => control(broken.length ? 'And you saw that this morning? Drive gently. Workshop will wait for you.' : 'That sensor is always crying. Carry on, I make a note.'); talk = 0.7; }, () => { work('Faults reported', false); grumble(0.15, 'Drove on with a warning light'); }); } },
+    { id: 'lamp', w: 1.1, when: () => !lamp && stops > 1, go: () => { lamp = true; const what = broken[0] ?? pick(['Door sensor', 'Battery charge', 'Washer fluid low']); g.audio?.play('warn_buzzer'); return add('call', 'G', `Warning light: ${what.toLowerCase()}. Tell control`, 40, () => { g.audio?.play('radio_click'); work('Faults reported', true); after = () => control(broken.length ? 'And you saw that this morning? Drive gently. Workshop will wait for you.' : 'That sensor is always crying. Carry on, I make a note.'); talk = 0.7; }, () => { work('Faults reported', false); grumble(0.15, 'Drove on with a warning light'); }); } },
   ];
   function something() {
     const l = EVENTS.filter((e) => !recent.includes(e.id) && e.when()); let r = g.random() * l.reduce((s, e) => s + e.w, 0); const e = l.find((x) => (r -= x.w) <= 0); if (!e || !e.go()) return; recent.push(e.id); if (recent.length > 4) recent.shift();
@@ -98,7 +98,7 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
       const K = k === 'pa' ? 'T' : 'G', j = jobs.find((x) => x.key === K); if (j) { drop(j); j.ok(); } else if (k === 'pa') { if (paT <= 0) say(PA.any); } else { g.audio?.play('radio_click'); if (talk <= 0) { after = () => control(pick(['Yes, captain? No? Then why you press?', 'Control here. All quiet on your side? Good.'])); talk = 0.6; } }
     },
     step(dt, onTrip, l) {
-      if (onTrip !== trip) { trip = onTrip; tasks.clear(); stops = 0; wait = 30 + g.random() * 20; if (trip) chairs = 1 + +(g.random() < 0.4); } late = l; paT -= dt; const b = g.bus;
+      if (onTrip !== trip) { trip = onTrip; tasks.clear(); stops = 0; lamp = false; wait = 30 + g.random() * 20; if (trip) chairs = 1 + +(g.random() < 0.4); } late = l; paT -= dt; const b = g.bus;
       if (talk > 0 && (talk -= dt) <= 0 && after) { const f = after; after = null; f(); }
       if (blockT > 0 && (blockT -= dt) <= 0) { b.doorsWant = true; g.audio?.play('door_alarm'); g.hud.toast('Something is in the door', 'Shut them once more', 'bad'); bus('auntie', 'Eh, eh, my trolley! Wait, wait!'); }
       if (asking && (cardT -= dt) <= 0) asking(0);
