@@ -19,6 +19,8 @@ export interface Net {
   lane(edge: number, dir: 1 | -1, li: number): Seg; outs(s: Seg): Seg[]; lanes(edge: number, dir: 1 | -1): number;
   /** No way on from here: a cul-de-sac or the edge of the map. */
   dead(edge: number, dir: 1 | -1): boolean; purge(x: number, z: number): void;
+  /** The middle of the road s metres from its a end. */
+  spot(edge: number, s: number, out: { x: number; y: number; z: number }): void;
   /** Edges with their middle near a point. */
   around(x: number, z: number, r: number, out: number[]): number[]; onRoute(edge: number): boolean;
   /** Metres to drive from the start of each lane direction (edge * 2, + 1 against its points) to the start of this one, as far as `max`. */
@@ -28,12 +30,20 @@ const CELL = 100, NEAR = 2.35;
 
 export function createNet(w: CityWorld): Net {
   const E = w.edges, N = w.nodes, dirs = [1, -1] as const, lanes = new Map<number, Seg>(), conns = new Map<number, Seg[]>(), p = { x: 0, y: 0, z: 0 }, q = { x: 0, y: 0, z: 0 };
-  const count = (e: RoadEdge, d: 1 | -1) => (d === 1 ? e.lanesF : e.lanesB), id = (e: number, d: 1 | -1) => e * 2 + (d === 1 ? 0 : 1), ends = (e: RoadEdge, d: 1 | -1) => (d === 1 ? [e.a, e.b] : [e.b, e.a]);
+  /** Lanes a car may use. Here and there the map puts the two halves of a road closer together than they are wide, and their innermost lanes run head-on into each other: then one of the two is shut, and never only the one where the player's bus goes. */
+  const shut = new Int8Array(E.length).fill(-1), count = (e: RoadEdge, d: 1 | -1) => (d === -1 ? e.lanesB : e.lanesF - (e.lanesB || e.lanesF < 2 ? 0 : shut[e.id] < 0 ? (shut[e.id] = headOn(e) ? 1 : 0) : shut[e.id]));
+  const headOn = (e: RoadEdge) => {
+    const lw = (e.width - 0.7) / e.lanesF, off = e.width / 2 - 0.35 - lw * (e.lanesF - 0.5);
+    for (let s = Math.min(5, e.len / 2); s < e.len; s += 12) { centre(e, s - 2, p); centre(e, s + 2, q); const l = Math.hypot(q.x - p.x, q.z - p.z) || 1, tx = (q.x - p.x) / l, tz = (q.z - p.z) / l, o = w.nearestEdge((p.x + q.x) / 2 + tz * off, (p.z + q.z) / 2 - tx * off, 14, Math.atan2(-tx, -tz), p.y);
+      if (o && o.edge !== e && !o.edge.lanesB && o.edge.lanesF > 0 && Math.cos(o.heading) * tz + Math.sin(o.heading) * tx < -0.8 && o.dist < o.edge.width / 2 + 0.7 && (routed.has(o.edge.id) || (!routed.has(e.id) && (o.edge.lanesF < e.lanesF || (o.edge.lanesF === e.lanesF && o.edge.id < e.id))))) return true; }
+    return false;
+  };
+  const id = (e: number, d: 1 | -1) => e * 2 + (d === 1 ? 0 : 1), ends = (e: RoadEdge, d: 1 | -1) => (d === 1 ? [e.a, e.b] : [e.b, e.a]);
   const leaving = (n: number): [number, 1 | -1][] => { const o: [number, 1 | -1][] = []; for (const i of N[n].edges) { if (E[i].a === n && E[i].lanesF) o.push([i, 1]); if (E[i].b === n && E[i].lanesB) o.push([i, -1]); } return o; };
 
   // ---- which directions lead nowhere: strip dead ends until nothing changes
   const dead = new Uint8Array(E.length * 2), ways = new Int16Array(E.length * 2), into: number[][] = N.map(() => []), todo: number[] = [];
-  for (const e of E) for (const d of dirs) if (count(e, d)) { const n = ends(e, d)[1]; into[n].push(id(e.id, d)); ways[id(e.id, d)] = leaving(n).filter(([i]) => i !== e.id).length; if (!ways[id(e.id, d)]) { dead[id(e.id, d)] = 1; todo.push(id(e.id, d)); } }
+  for (const e of E) for (const d of dirs) if (d === 1 ? e.lanesF : e.lanesB) { const n = ends(e, d)[1]; into[n].push(id(e.id, d)); ways[id(e.id, d)] = leaving(n).filter(([i]) => i !== e.id).length; if (!ways[id(e.id, d)]) { dead[id(e.id, d)] = 1; todo.push(id(e.id, d)); } }
   while (todo.length) { const k = todo.pop()!, e = E[k >> 1], n = ends(e, k & 1 ? -1 : 1)[0]; for (const j of into[n]) if (j >> 1 !== e.id && !dead[j] && --ways[j] <= 0) { dead[j] = 1; todo.push(j); } }
   const routed = new Set<number>(); for (const r of w.routes) for (const i of r.pathEdges) routed.add(i);
   const cells = new Map<number, number[]>(), ck = (x: number, z: number) => Math.floor(x / CELL) * 4096 + Math.floor(z / CELL);
@@ -110,7 +120,7 @@ export function createNet(w: CityWorld): Net {
   };
 
   return {
-    lane, outs, lanes: (e, d) => count(E[e], d), dead: (e, d) => !!dead[id(e, d)], onRoute: (e) => routed.has(e),
+    lane, outs, spot: (e, s, o) => centre(E[e], s, o), lanes: (e, d) => count(E[e], d), dead: (e, d) => !!dead[id(e, d)], onRoute: (e) => routed.has(e),
     around(x, z, r, out) { out.length = 0; const k = Math.ceil(r / CELL); for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j++) { const l = cells.get(ck(x + i * CELL, z + j * CELL)); if (l) for (const e of l) if (Math.hypot(mids[e][0] - x, mids[e][1] - z) < r) out.push(e); } return out; },
     towards(edge, dir, max, out) {
       out.clear(); const open: [number, number][] = [[id(edge, dir), 0]];
