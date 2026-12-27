@@ -101,7 +101,7 @@ const HUDS: Record<string, DutyHud> = {
   wait: { stage: 'layover', clock: T(23, 26, 18), line: 'Open the doors and let people on', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait' },
   overdue: { stage: 'layover', clock: T(23, 31, 25), line: 'Close the doors and leave', due: T(23, 30), trip: 2, trips: 2, skip: null },
   trip: { stage: 'trip', clock: T(24, 10, 4), line: 'Drive to Dhoby Ghaut Stn', due: T(24, 26), trip: 2, trips: 2, skip: null },
-  leave: { stage: 'trip', clock: T(23, 30, 4), line: 'Everybody off here, then close the doors', due: null, trip: 2, trips: 2, skip: null },
+  leave: { stage: 'trip', clock: T(23, 28, 40), line: 'Departure 23:30', due: T(23, 30), trip: 2, trips: 2, skip: null },
   break: { stage: 'break', clock: T(18, 52), line: 'Eat something. The rest corner is by the kopi machine', due: T(19, 30), trip: 3, trips: 6, skip: 'Skip the break' },
   runin: { stage: 'runin', clock: T(24, 28), line: 'Drive back to the yard', due: T(24, 45), trip: 2, trips: 2, skip: null },
   park: { stage: 'park', clock: T(24, 37), line: 'Park in the bay', due: T(24, 45), trip: 2, trips: 2, skip: null },
@@ -110,10 +110,10 @@ const HUDS: Record<string, DutyHud> = {
 function sheet(of: string, route: RouteDef): DutyReport {
   const [short, , late] = PLANS, run = (p: DutyPlan, out: number[], back: (number | undefined)[]): DutyPlan => ({ ...p, trips: p.trips.map((t, i) => ({ ...t, left: out[i] === undefined ? undefined : t.dep + out[i], came: back[i] === undefined ? undefined : t.arr + back[i]! })) }), t = blankTotals();
   if (of === 'empty') return { route, plan: short, signedOn: T(21, 50), signedOff: T(21, 52), totals: t };
-  if (of === 'perfect') return { route, plan: run(short, [5, 12], [-20, 40]), signedOn: T(21, 49), signedOff: T(24, 43), totals: { ...t, served: 41, passed: 13, departures: 41, onTime: 41, comfort: 5980, comfortT: 6100, pax: 187, metres: 27840, pay: 96 } };
+  if (of === 'perfect') return { route, plan: run(short, [5, 12], [-20, 40]), signedOn: T(21, 49), signedOff: T(24, 43), totals: { ...t, served: 41, passed: 13, departures: 41, onTime: 41, comfort: 5980, comfortT: 6100, pax: 187, metres: 27840, pay: 52.5 } };
   if (of === 'awful') return { route, plan: run(late, [250, 610, 95, 1130, 1500], [900, 1240, 720, 1800]), signedOn: T(15, 58), signedOff: T(23, 12), totals: { ...t, served: 61, passed: 20, missed: [...route.stops.map((_, i) => ['Opp Vivocity', 'Aft Telok Blangah Way', 'Bef Lower Delta Road', 'Tanjong Pagar Stn', 'Opp Blk 78A', 'Mount Faber Lodge', 'Seah Im Food Centre', 'HarbourFront Stn'][i % 8] + (i > 7 ? ' West' : '')), ...['Opp Vivocity', 'Opp Vivocity', 'Kampong Bahru Terminal', 'Spooner Road', 'Opp Singapore General Hospital', 'Outram Park Stn']], departures: 61, onTime: 9, comfort: 1400, comfortT: 9000,
-    complaints: { 'Braked too hard': 23, 'Drove past the stop': 14, 'Doors shut on a passenger who was still paying': 3, 'Too fast round the corner': 11 }, offences: { redlight: 4, speeding: 17, pavement: 2, wrongway: 1, crash: 3 }, bumps: 26, pax: 1204, metres: 71300, pay: 212.5, fines: 1840 } };
-  return { route, plan: run(short, [40, 130], [260, 95]), signedOn: T(21, 48), signedOff: T(24, 47), totals: { ...t, served: 38, passed: 15, missed: ['Opp Vivocity'], departures: 38, onTime: 31, comfort: 5000, comfortT: 5900, complaints: { 'Braked too hard': 2, 'Drove past the stop': 1 }, offences: { speeding: 1 }, bumps: 0, pax: 164, metres: 27710, pay: 94.5, fines: 13 } };
+    complaints: { 'Braked too hard': 23, 'Drove past the stop': 14, 'Doors shut on a passenger who was still paying': 3, 'Too fast round the corner': 11 }, offences: { redlight: 4, speeding: 17, pavement: 2, wrongway: 1, crash: 3 }, bumps: 26, pax: 1204, metres: 71300, pay: 0, fines: 1840 } };
+  return { route, plan: run(short, [40, 130], [260, 95]), signedOn: T(21, 48), signedOff: T(24, 47), totals: { ...t, served: 38, passed: 15, missed: ['Opp Vivocity'], departures: 38, onTime: 31, comfort: 5000, comfortT: 5900, complaints: { 'Braked too hard': 2, 'Drove past the stop': 1 }, offences: { speeding: 1 }, bumps: 0, pax: 164, metres: 27710, pay: 39.5, fines: 13 } };
 }
 
 export async function demo(s: Stage) {

@@ -48,9 +48,9 @@ const OWN: Record<ShopKind, keyof Pick<SaveData, 'buses' | 'liveries' | 'horns' 
 const TABS: [ShopKind, string][] = [['bus', 'Buses'], ['livery', 'Liveries'], ['horn', 'Horns'], ['ornament', 'Dashboard']];
 const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Handbrake, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['N', 'Skip a wait on duty'], ['Esc', 'Pause']];
 const DUTY: Record<DutyKind, { name: string; text: string; /** Rough sign-on and sign-off, until the game hands over its plans. */ rough: [number, number] }> = {
-  short: { name: 'Short duty', text: 'Two trips late in the evening. The second one is the last bus.', rough: [78300, 88200] },
-  early: { name: 'Early duty', text: 'The first bus of the day, then the morning peak. Home for lunch.', rough: [19200, 48600] },
-  late: { name: 'Late duty', text: 'Evening peak, a meal break, and on until the last bus.', rough: [56700, 88200] },
+  short: { name: 'Short duty', text: 'Two trips late in the evening. The second one is the last bus.', rough: [79800, 88200] },
+  early: { name: 'Early duty', text: 'The first bus of the day, then the morning peak. Home for lunch.', rough: [19800, 49500] },
+  late: { name: 'Late duty', text: 'Evening peak, a meal break, and on until the last bus.', rough: [57600, 88200] },
 };
 /** A length of time to plan with, to the quarter of an hour. */
 const about = (s: number) => { const q = Math.max(1, Math.round(s / 900)), H = q >> 2, m = (q & 3) * 15; return [H ? `${H} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' '); };
@@ -166,6 +166,7 @@ ${row('Perfect stops', `${r.zai} of ${r.stops}`)}${row('On time', pct(r.onTime))
   function report(r: DutyReport, done: () => void) {
     const t = r.totals, n = (v: number) => (Number.isFinite(v) ? v : 0), cents = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + n(b), 0), ran = r.plan.trips.filter((x) => x.left !== undefined), whole = ran.filter((x) => x.came !== undefined), punctual = whole.filter((x) => x.came! - x.arr <= TOLERANCE.late).length;
     const row = (a: string, b: string, bad = false) => `<div class="ln"><span>${a}</span><i></i><b${bad ? ' class="bad"' : ''}>${b}</b></div>`, part = (name: string, html: string) => `<section><h2>${name}</h2>${html}</section>`, share = (a: number, b: number, none: string) => (n(b) > 0 ? `${n(a)} of ${n(b)}, ${Math.round((n(a) / b) * 100)}%` : none);
+    // DutyTotals.pay is what is paid out: the fines are off it already
     /** The sheet shows whole minutes, so the difference is between those. */
     const real = (at: number | undefined, plan: number, none: string) => { if (at === undefined) return `<td class="nil" colspan="2">${none}</td>`; const d = Math.floor(at / 60) - Math.floor(plan / 60), off = at - plan; return `<td>${hhmm(at)}</td><td class="d${off > TOLERANCE.late ? ' bad' : ''}">${d ? (d > 0 ? '+' : '-') + Math.abs(d) : ''}</td>`; };
     const log = (o: Record<string, number>, name: (k: string) => string, none: string) => { const l = Object.entries(o).filter(([, v]) => n(v) > 0).sort((a, b) => b[1] - a[1]); return l.length ? l.map(([k, v]) => row(esc(name(k)), String(v), true)).join('') : `<p>${none}</p>`; };
@@ -178,7 +179,7 @@ ${part('Timekeeping', row('Trips run', `${whole.length} of ${r.plan.trips.length
 ${part('Stops', row('Served', String(n(t.served))) + row('Passed, nobody there', String(n(t.passed))) + row('Missed', String(t.missed.length), t.missed.length > 0) + (few.length ? `<p class="names">${few.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}</p>` : ''))}</div>
 <div>${part('Passengers', row('Carried', n(t.pax).toLocaleString('en-SG')) + row('Comfort', n(t.comfortT) > 0 ? pct(clamp(n(t.comfort) / t.comfortT, 0, 1)) : 'Not measured') + row('Distance', `${(n(t.metres) / 1000).toFixed(1)} km`))}
 ${part('Complaints', log(t.complaints, (k) => k, 'No complaints'))}${part('Offences and damage', log(t.offences, (k) => OFFENCE[k as keyof typeof OFFENCE] ?? k, 'No offences') + (n(t.bumps) ? row('Bumps', String(t.bumps), true) : '<p>No bumps</p>'))}
-${part('Pay', row('Pay', cents(n(t.pay))) + row('Fines', n(t.fines) ? cents(-t.fines) : 'None', n(t.fines) > 0) + `<div class="ln keep"><span>You keep</span><i></i><b>${cents(n(t.pay) - n(t.fines))}</b></div>`)}</div></div><p class="word">${word}</p></article></div>
+${part('Pay', row('Fines', n(t.fines) ? cents(t.fines) : 'None', n(t.fines) > 0) + `<div class="ln keep"><span>${n(t.fines) ? 'Paid, less fines' : 'Paid'}</span><i></i><b>${cents(n(t.pay))}</b></div>`)}</div></div><p class="word">${word}</p></article></div>
 <div class="acts"><button class="sign" data-first><span class="tx"><b>Hand it in</b></span></button></div>`, done);
     const feed = S.querySelector<HTMLElement>('.feed')!; onAny = (k) => { if (k !== 'up' && k !== 'down') return false; feed.scrollBy({ top: (k === 'up' ? -0.4 : 0.4) * feed.clientHeight, behavior: calm() ? 'auto' : 'smooth' }); return true; }; // one button only: the arrows read the sheet
     on('.sign', done); focus();

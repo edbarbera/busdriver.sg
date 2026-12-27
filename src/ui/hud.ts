@@ -70,7 +70,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
 <div class="fx"></div><div class="bubbles"></div>
 <section class="top"><div class="strip" hidden><b class="ns-tile"><span></span></b><div class="mid"><div class="line1"><span class="nx">Next</span><span class="name"></span><span class="dist"></span></div><div class="rail"><div class="track"><i class="base"></i><i class="done"></i><i class="bus">${ICON.bus}</i></div></div></div><span class="late"><b></b><small></small></span></div>
 <div class="board"><b class="ns-tile"><span></span></b><div class="mid"><small></small><p role="status"></p></div><span class="late"><b></b><small></small></span></div>
-<div class="lamp" aria-live="polite">Bus stopping</div><div class="objective"><span class="t"></span><small></small></div><div class="objective todo"><span class="t"></span></div><button class="skip"><span class="k"></span><span class="t"></span></button><div class="stamp"><b></b><small></small></div></section>
+<div class="lamp" aria-live="polite">Bus stopping</div><div class="objective"><span class="t"></span><small></small></div><div class="objective todo"><span class="t"></span><small></small></div><button class="skip"><span class="k"></span><span class="t"></span></button><div class="stamp"><b></b><small></small></div></section>
 <section class="tr"><div class="purse rv"><span class="trip"></span><span class="clock"></span><b class="cash"></b></div><div class="mood rv" role="img"><span class="faces">${[0, 1, 2, 3, 4].map((i) => `<i>${face(i)}</i>`).join('')}</span><small class="why"></small></div><div class="deltas"></div><div class="toasts" aria-live="polite"></div></section>
 <section class="bl"><button class="mini rv" aria-label="Open the map"><canvas></canvas></button><div class="where"><div class="radio">${ICON.note}<span></span></div><div class="dist"></div><div class="road"><span class="ns-trim"></span></div></div></section>
 <section class="br"><div class="kopi rv" role="img">${KOPI}</div><div class="dial"><div class="num"><i class="il">${ICON.indL}</i><i class="ir">${ICON.indR}</i><b class="spd">0</b><u class="sig"><s></s><s></s><s></s></u></div><div class="sub"><span class="limit"><b class="ns-trim"></b></span><span>km/h</span><span class="pax">${ICON.person}<span></span></span></div></div></section>
@@ -101,7 +101,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const arrow = $('.arrow'), arrowIn = flag(arrow, 'in'), arrowAt = css(arrow, 'translate'), arrowRot = css($('.arrow i'), 'rotate'), aT = T('.arrow b'), aD = T('.arrow small');
   const el1 = $('.objective'), objT = T('.objective .t'), objS = T('.objective small'), objIn = flag(el1, 'in');
   const board = $('.board'), boardIn = flag(board, 'in'), bTile = T('.board .ns-tile span'), bColour = css(board, '--c'), bTop = T('.board .mid small'), bLine = $('.board p'), bText = text(bLine), bDue = T('.board .late b'), bSub = T('.board .late small'), bTone = flag($('.board .late'), 'tone'), bDueIn = flag($('.board .late'), 'in');
-  const todo = $('.todo'), todoT = T('.todo .t'), todoIn = flag(todo, 'in'), tripT = T('.purse .trip'), skipB = $<HTMLButtonElement>('.skip'), skipIn = flag(skipB, 'in'), skipT = T('.skip .t'), onDuty = flag(el, 'duty');
+  const todo = $('.todo'), todoT = T('.todo .t'), todoS = T('.todo small'), todoIn = flag(todo, 'in'), tripT = T('.purse .trip'), skipB = $<HTMLButtonElement>('.skip'), skipIn = flag(skipB, 'in'), skipT = T('.skip .t'), onDuty = flag(el, 'duty');
   const subs = $('.subs'), hint = $('.hint'), pops = $('.pops'), toasts = $('.toasts'), fx = $('.fx'), stamp = $('.stamp'), deltas = $('.deltas'), bubbles = $('.bubbles');
 
   const dir = new Directory(world, Math.max(48, Math.ceil((innerWidth / 280 + 2) * (innerHeight / 280 + 2)))), round = createMini(dir, mini.firstElementChild as HTMLCanvasElement), full = createFullMap(root, dir, input, events);
@@ -120,12 +120,12 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   function stepDuty(d: DutyHud | null, s: HudState) {
     if (!!d !== dutyWas) { dutyWas = !!d; onDuty(dutyWas); objIn(objHas && !d); if (d) { pops.replaceChildren(); deltas.replaceChildren(); stamp.classList.remove('hit'); } }
     if (!d) { boardIn(false); todoIn(false); skipIn(false); return; }
-    const riding = d.stage === 'trip' && !!s.route, left = d.due === null ? NaN : d.due - d.clock, close = Math.abs(left) <= CLOSE, next = s.route ? names[Math.min(s.route.next, names.length - 1)] : '';
+    const riding = d.stage === 'trip' && !!s.route, left = d.due === null ? NaN : d.due - d.clock, close = left <= CLOSE /* however late */, next = s.route ? names[Math.min(s.route.next, names.length - 1)] : '';
     tripT(!d.trips || /^(runin|park|signoff)$/.test(d.stage) ? '' : d.trip > 0 ? `Trip ${Math.min(d.trip, d.trips)} of ${d.trips}` : d.trips === 1 ? '1 trip' : `${d.trips} trips`);
     // one instruction at a time: while Auntie Mei's card is up the board only says what part of the day it is, and the strip already names the next stop
     const line = cur ? '' : d.line, fresh = line !== lineWas && !!line; lineWas = line;
     boardIn(!riding); todoIn(riding && !!line && !/^(drive to|next stop)\b/i.test(line) && !(next && line.includes(next)));
-    if (riding) { if (line) todoT(line); if (fresh) replay(todo, 'pulse'); }
+    if (riding) { if (line) { todoT(line); todoS(close && left > 0 ? `${mmss(Math.ceil(left))} to go` : ''); } if (fresh) replay(todo, 'pulse'); }
     else {
       const def = s.route?.def ?? dutyDef; bTile(def?.service ?? DUTY_ROUTE); if (def) bColour(def.colour);
       const due = d.due !== null && close ? `${DUE[d.stage]} ${hhmm(d.due)}` : ''; bText(line || STAGE[d.stage]); bTop(line ? STAGE[d.stage] + (due && `, ${due}`) : due && due[0].toUpperCase() + due.slice(1)); if (fresh) replay(bLine, 'pulse');
