@@ -1,10 +1,8 @@
-// Where the yard is. For now every place is on the street beside the first stop; issue #5 builds the real one.
+// The places of the bus yard beside Shenton Way Terminal, for the duty. Where they are and why is in world/yard/plan.ts, with the ground, the walls and the model made from the same numbers.
+import { SPOTS, toWorld } from '../../world/yard/plan';
 import type { Game } from '../api';
-import { createTrack } from '../track';
-import { dutyRoute, type Spot, type Yard } from './api';
+import type { Spot, Yard } from './api';
 
-export function createYard(g: Game): Yard {
-  const r = dutyRoute(g), T = createTrack(g.world, r), q = { x: 0, y: 0, z: 0, heading: 0 };
-  const at = (s: number, left = 0): Spot => { T.at(Math.max(4, s), q); return { x: q.x + Math.cos(q.heading) * left, z: q.z - Math.sin(q.heading) * left, h: q.heading }; }, s0 = r.stopS[0], stand = at(s0 - 30);
-  return { bay: at(s0 - 60), desk: at(s0 - 56, 5), rest: at(s0 - 28, 5), gate: stand, stand };
-}
+const spot = ([u, v, h]: readonly [number, number, number]): Spot => ({ ...toWorld(u, v), h: Math.atan2(Math.sin(h), Math.cos(h)) });
+/** The gate stands on the lane both ways: bay, gate, stand, first stop; and last stop, gate, bay. After the last stop the way in is the next mouth on the left. */
+export function createYard(_g: Game): Yard { return { bay: spot(SPOTS.bay), desk: spot(SPOTS.desk), rest: spot(SPOTS.rest), gate: spot(SPOTS.gate), stand: spot(SPOTS.stand) }; }

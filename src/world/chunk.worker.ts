@@ -5,6 +5,7 @@ import { buildDetail } from './buildings/detail';
 import { buildShells } from './buildings/shell';
 import { Mesh, box, line, stamp, strip } from './marks';
 import { owner, parseRecord, readChunks } from './load';
+import { yardGround } from './yard/ground';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Rec = any; type Buf = { position: Float32Array; index: Uint32Array; [k: string]: ArrayBufferView };
@@ -84,16 +85,17 @@ function ledge(m: Mesh, p: Float32Array, y0: number, y1: number, top: number, si
 }
 function build(key: string, r: Rec) {
   const [ox, oz] = r.o, D = 400, res = tier === 'low' ? 1 : 0.5, n = D / res, out: Record<string, Buf> = {}; const tr: Transferable[] = [];
-  const grid = new Uint8Array(n * n); fill(grid, n, res, r.p, 3); fill(grid, n, res, r.a, 4); fill(grid, n, res, r.w, 2); fill(grid, n, res, r.r, 1);
+  const grid = new Uint8Array(n * n); fill(grid, n, res, r.p, 3); fill(grid, n, res, r.a, 4); fill(grid, n, res, r.w, 2); fill(grid, n, res, r.r, 1); const yard = yardGround(ox, oz, D); yard?.fill(grid, n, res);
   const surf = (x: number, z: number) => (x < 0 || z < 0 || x >= D || z >= D ? -1 : grid[Math.floor(z / res) * n + Math.floor(x / res)]);
   const add = (name: string, m: Mesh) => { if (m.i.length) { out[name] = m.out() as Buf; } };
   const road = new Mesh(), walk = new Mesh(), plaza = new Mesh(), grass = new Mesh(), water = new Mesh(), kerb = new Mesh(), con = new Mesh(), paint = new Mesh(true), lanes = new Mesh(true);
   flat(road, r.r, 0); flat(walk, r.w, 0.15); flat(plaza, r.p, 0.146); flat(grass, r.g, 0.12); flat(grass, r.m, 0.16); flat(water, r.a, -1.8);
+  if (yard) { for (const m of [road, walk, plaza, grass]) yard.cut(m); yard.lay(road, grass, paint); }
   // The pieces of ground were simplified one by one, so hair-thin cracks are left between them. A narrow strip lies under every seam that is not a kerb or a quay.
   for (const rs of [...r.w, ...r.p] as number[][][]) for (const l of rs) { const p = dec(l), k = p.length; for (let i = 0; i < k; i += 2) { const x0 = p[i], z0 = p[i + 1], x1 = p[(i + 2) % k], z1 = p[(i + 3) % k], L = Math.hypot(x1 - x0, z1 - z0); if (L < 0.05) continue; const ex = (x1 - x0) / L, ez = (z1 - z0) / L, nx = ez * 0.09, nz = -ex * 0.09;
     let hard = false; for (const u of [0.1, 0.5, 0.9]) for (const s of [-6, 6]) { const v = surf(x0 + (x1 - x0) * u + nx * s, z0 + (z1 - z0) * u + nz * s); if (v === 1 || v === 4) hard = true; } if (hard) continue;
     const X0 = x0 - ex * 0.05, Z0 = z0 - ez * 0.05, X1 = x1 + ex * 0.05, Z1 = z1 + ez * 0.05, a = walk.v(X0 + nx, 0.112, Z0 + nz), b = walk.v(X1 + nx, 0.112, Z1 + nz), c = walk.v(X1 - nx, 0.112, Z1 - nz), d = walk.v(X0 - nx, 0.112, Z0 - nz); walk.quad(b, a, d, c); } }
-  for (const l of r.kb as number[][]) { const p = dec(l); let vote = 0; for (let i = 0; i + 3 < p.length && i < 24; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], L = Math.hypot(dx, dz); if (L < 0.4) continue; const mx = (p[i] + p[i + 2]) / 2, mz = (p[i + 1] + p[i + 3]) / 2, k = 0.8 / L, a = surf(mx + dz * k, mz - dx * k), b = surf(mx - dz * k, mz + dx * k); vote += (b === 1 ? L : 0) - (a === 1 ? L : 0); } ledge(kerb, p, 0, 0.158, 0.2, vote >= 0 ? 1 : -1); }
+  for (const p of [...(r.kb as number[][]).map(dec).flatMap((p) => yard?.kerb(p) ?? [p]), ...(yard?.edges((x, z) => surf(x, z) === 1) ?? [])]) { let vote = 0; for (let i = 0; i + 3 < p.length && i < 24; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], L = Math.hypot(dx, dz); if (L < 0.4) continue; const mx = (p[i] + p[i + 2]) / 2, mz = (p[i + 1] + p[i + 3]) / 2, k = 0.8 / L, a = surf(mx + dz * k, mz - dx * k), b = surf(mx - dz * k, mz + dx * k); vote += (b === 1 ? L : 0) - (a === 1 ? L : 0); } ledge(kerb, p, 0, 0.158, 0.2, vote >= 0 ? 1 : -1); }
   for (const l of r.bk as number[][]) ledge(con, dec(l), -2.6, 0.15, 0, 1, true);
   for (const l of r.ds as number[][]) ledge(con, dec(l), -0.95, 0.15, 0, 1, true);
   for (const [w, cls, pts] of r.dk as [number, number, number[]][]) { // raised roads
@@ -110,14 +112,15 @@ function build(key: string, r: Rec) {
   laneSkin(lanes, ox, oz); add('lanes', lanes); add('road', road); add('walk', walk); add('plaza', plaza); add('grass', grass); add('water', water); add('kerb', kerb); add('concrete', con); add('paint', paint);
   // what is solid: building outlines that reach the ground
   const seg: number[] = []; for (const b of buildings(key, r).concat(blocked(r))) { if (b.minH > 2.4 || b.cls === 'roof') continue; for (const ring of [b.ring, ...b.holes]) for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; seg.push(ring[i], ring[i + 1], ring[j], ring[j + 1], b.minH, b.h); } }
-  const solids = Float32Array.from(seg), trees: Record<string, Float32Array> = {}, posts: number[] = [];
+  if (yard) seg.push(...yard.walls); const solids = Float32Array.from(seg), trees: Record<string, Float32Array> = {}, posts: number[] = [];
   const TR: Record<string, number> = { rain: 0.75, angsana: 0.45, tembusu: 0.4, palm: 0.22, royalpalm: 0.3, traveller: 0.35, frangipani: 0.25, flame: 0.4, banana: 0.3 };
   const bad = inTheWay(ox, oz);
-  for (const [k, all] of Object.entries(r.tr as Record<string, number[]>)) { const a: number[] = []; for (let i = 0; i < all.length; i += 4) if (!bad(all[i] * S, all[i + 1] * S, (TR[k] ?? 0) * all[i + 2] * S)) a.push(all[i], all[i + 1], all[i + 2], all[i + 3]); const f = new Float32Array((a.length / 4) * 5); for (let i = 0, o = 0; i < a.length; i += 4, o += 5) { f[o] = a[i] * S; f[o + 1] = 0.1; f[o + 2] = a[i + 1] * S; f[o + 3] = a[i + 2] * S; f[o + 4] = a[i + 3] * S; if (TR[k]) posts.push(f[o], f[o + 2], TR[k] * f[o + 3], 0); } trees[k] = f; }
+  for (const [k, all] of Object.entries(r.tr as Record<string, number[]>)) { const a: number[] = []; for (let i = 0; i < all.length; i += 4) if (!yard?.on(all[i] * S - ox, all[i + 1] * S - oz) && !bad(all[i] * S, all[i + 1] * S, (TR[k] ?? 0) * all[i + 2] * S)) a.push(all[i], all[i + 1], all[i + 2], all[i + 3]); const f = new Float32Array((a.length / 4) * 5); for (let i = 0, o = 0; i < a.length; i += 4, o += 5) { f[o] = a[i] * S; f[o + 1] = 0.1; f[o + 2] = a[i + 1] * S; f[o + 3] = a[i + 2] * S; f[o + 4] = a[i + 3] * S; if (TR[k]) posts.push(f[o], f[o + 2], TR[k] * f[o + 3], 0); } trees[k] = f; }
   for (const [k, l] of Object.entries(wood(ox, oz, D, (x, z) => surf(x, z) === 4, (x, z) => bad(x, z, 1.2)))) { const had = trees[k], f = new Float32Array((had?.length ?? 0) + l.length); if (had) f.set(had); f.set(l, had?.length ?? 0); trees[k] = f; }
   for (const [px, pz, , o] of (r.pr.pillar ?? []) as any[]) if (o) posts.push(px * S, pz * S, 1, 0);
   const hd: number[] = []; for (const l of r.hd as number[][]) { const p = dec(l); for (let i = 0; i + 3 < p.length; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], L = Math.hypot(dx, dz), h = Math.atan2(dx, dz); for (let s = 0.5; s < L; s += 1) hd.push(p[i] + (dx * s) / L, 0.14, p[i + 1] + (dz * s) / L, 1, h + Math.PI / 2); } } if (hd.length) trees.hedge = Float32Array.from(hd);
   const props: Record<string, any[]> = {}; for (const [k, a] of Object.entries(r.pr as Record<string, any[]>)) if (k !== 'pillar') props[k] = a.map((p) => ({ x: p[0] * S, y: 0.15, z: p[1] * S, h: p[2], ...(p[3] ?? {}) }));
+  if (yard) { for (const k in props) props[k] = props[k].filter((p) => !yard.gone(p.x, p.z)); for (const [k, a] of Object.entries(yard.props)) (props[k] ??= []).push(...a); posts.push(...yard.posts); }
   const po = Float32Array.from(posts);
   for (const g of Object.values(out)) for (const a of Object.values(g)) tr.push(a.buffer as ArrayBuffer); tr.push(grid.buffer, solids.buffer as ArrayBuffer, po.buffer as ArrayBuffer); for (const a of Object.values(trees)) tr.push(a.buffer as ArrayBuffer);
   post({ type: 'ground', key, ox, oz, n, res, grid, solids, posts: po, geo: out, trees, props }, tr);
