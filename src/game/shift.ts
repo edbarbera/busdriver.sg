@@ -16,11 +16,11 @@ import { blankTally, shiftNotes } from './shift/notes';
 type Grade = 'zai' | 'steady' | 'can' | 'anyhow';
 const POINTS: Record<Grade, number> = { zai: 100, steady: 70, can: 40, anyhow: 10 }, WORD: Record<Grade, string> = { zai: 'Zai stop', steady: 'Steady stop', can: 'Can lah', anyhow: 'Anyhow park' };
 const FARE = { adult: 1.4, senior: 0.7, student: 0.6, nsf: 1 };
-const REACH = { along: 9, across: 3.2, angle: 0.7 }, EARLY = 30, LATE = 30 /* the sign in the HUD uses the same numbers */, STEP = 10; // timetable points every 10 m
+const REACH = { along: 9, across: 3.2, angle: 0.7 }, EARLY = 30, LATE = 30 /* the sign in the HUD uses the same numbers */; export const STEP = 10; // timetable points every 10 m
 const bonus = (combo: number) => 1 + 0.25 * clamp(combo - 1, 0, 4);
 
 /** Seconds from the start of the line to each 10 m of it, for a careful captain: about 30 km/h with lights and stops. Boarding is not in it: the clock waits for passengers. */
-function timetable(t: Track): Float32Array {
+export function timetable(t: Track): Float32Array {
   const n = Math.ceil(t.length / STEP) + 2, p = new Float32Array(n), at = (s: number, sec: number) => { p[clamp(Math.floor(s / STEP) + 1, 1, n - 1)] += sec; };
   for (const s of t.route.stopS) { at(s - STEP, 4); at(s + STEP, 3); } // braking, pulling out
   for (const l of t.lights) at(l.s, 3.5); // slowing and pulling off again; the wait itself is not counted
@@ -168,7 +168,7 @@ export function createShift(g: Game): Shift {
     },
     get signal() { const l = phase === 'drive' ? track?.lights[light] : null; return l && l.s - self.along < 32 && self.off < 8 && Math.abs(g.bus.speed) < 4 ? g.world.signalState(l.node, l.heading) : null; },
     get lead() { const S = track?.route.stopS, left = S && phase === 'drive' && !lost && self.off < 25 ? S[self.next] - self.along : 0; if (left < 45) return null; track!.at(Math.min(S![self.next], self.along + 42 + Math.abs(g.bus.speed) * 1.6), q); ahead.x = q.x; ahead.z = q.z; ahead.dist = left; return ahead; },
-    dock(n, why) { if (phase === 'off' || phase === 'end') { g.money(-n, why); return; } tally.fines += n; g.events.emit('money', { delta: -n, total: g.save.money, why: `${why}, from your pay` }); },
+    dock(n, why) { if ((phase === 'off' || phase === 'end') && !g.duty.on) { g.money(-n, why); return; } tally.fines += n; g.events.emit('money', { delta: -n, total: g.save.money, why: `${why}, from your pay` }); },
     past() { if (phase !== 'drive' || !self.route || !wanted(self.next)) return 0; const r = measure(stopAt(self.next)); return r.along > 2.2 && r.along < 26 && Math.abs(r.across) < 6 && Math.abs(r.angle) < 0.8 ? r.along : 0; },
     start(route: RouteDef, from = 0, again?: unknown) {
       const k = again as Kept | undefined; if (k) from = k.next;
@@ -191,7 +191,7 @@ export function createShift(g: Game): Shift {
       // The clock starts with the first metre. It stands still while people get on, at red lights, and while something is going on in the road: none of it is the captain's fault. Holding at a stop makes it run double, so nobody sits there for a minute.
       const jam = inJam(dt), held = phase === 'drive' && (jam || atRed() || v < 3 && !!g.happen.current || g.view === 'walk' && !!(g.foot as { errands?: { active: string | null } }).errands?.active);
       if (moving) { real += dt; const wait = phase === 'serve' && (doneT < 4 || shut && v < 0.5 && doneT < 8), hold = phase === 'serve' && !shut && doneT > 0 && self.late < -early(); if (hold) clock += dt * (g.duty.on ? 1 : 2); else if (!wait && !held) clock += dt; }
-      const due = planAt(phase === 'serve' ? track.route.stopS[self.next] : self.along) - origin; if (g.coach.tutorial && tally.stops + tally.missed.length < 2) clock = due; self.late = clock - due; // no timetable while somebody learns to drive
+      const due = planAt(phase === 'serve' ? track.route.stopS[self.next] : self.along) - origin; if (g.coach.tutorial && tally.stops + tally.missed.length < 2) clock = due; self.late = g.duty.late ?? clock - due; // in a duty the real timetable counts; no timetable while somebody learns to drive
       if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > (g.duty.on ? tardy() : 90) && clock > lateSaid) { lateSaid = clock + 150; g.say('boss_late', 'boss'); }
       comfort(dt); if (!g.duty.on) shave(dt); if (phase === 'serve') { serve(dt); return; }
       const S = track.route.stopS, i = self.next, s = stopAt(i), left = S[i] - self.along, away = Math.hypot(s.bx - b.x, s.bz - b.z);

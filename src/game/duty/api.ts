@@ -5,7 +5,7 @@ import type { Game } from '../api';
 
 /** The service a duty is driven on. */
 export const DUTY_ROUTE = '121';
-export const dutyRoute = (g: Game): RouteDef => g.world.routes.find((r) => r.id === DUTY_ROUTE) ?? g.world.routes[0];
+export const dutyRoute = (g: Pick<Game, 'world'>): RouteDef => g.world.routes.find((r) => r.id === DUTY_ROUTE) ?? g.world.routes[0];
 
 /** In this order. 'layover', 'trip' and 'break' come round again; 'runout' and 'runin' are off service. */
 export type DutyStage = 'signon' | 'check' | 'runout' | 'layover' | 'trip' | 'break' | 'runin' | 'park' | 'signoff';
@@ -45,7 +45,12 @@ export interface Duty extends System {
   readonly stage: DutyStage | null; readonly plan: DutyPlan | null; /** Index into plan.trips of the trip that runs or comes next. */ readonly trip: number;
   /** Seconds since midnight, 1:1 with real time while a duty runs. */ readonly clock: number;
   readonly totals: DutyTotals;
-  start(kind: DutyKind, kept?: unknown): Promise<void>; stop(): void;
+  /** The places a duty uses. */ readonly yard?: Yard;
+  /** Seconds behind the timetable where the bus is now, null when no trip of a duty runs. */ readonly late?: number | null;
+  /** Off service: the road to the place the bus has to go to, for the maps, and the next piece of it, for the arrow. */ readonly way?: RouteDef | null; readonly lead?: { x: number; z: number; dist: number } | null;
+  start(kind: DutyKind, kept?: unknown): Promise<void>; /** Away with it, without a word: another shift, the title. */ stop(): void;
+  /** Sign off now, wherever the bus is: ends the day with 'duty:end' and a report of what was driven. */ signOff(): void;
+  /** One plan of each kind, for the title. */ plans(): DutyPlan[];
   /** Jump over a layover or a break, when DutyHud.skip offers it. */ skip(): void;
   /** What start() needs to go on from here later, plain JSON. Null when there is nothing to go on with. */ keep(): unknown;
   /** The one thing the use key does here, or null. */ readonly prompt: null | { key: string; text: string; act(): void };

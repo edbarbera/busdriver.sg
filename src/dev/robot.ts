@@ -12,6 +12,7 @@ export function createRobot(g: Game, step: (dt: number) => void, begin: (r: unkn
     on: false, track: null, topSpeed: 46, report: fresh('', 0),
     async start(id, from = 0, to) { const route = g.world.routes.find((x) => x.id === id)!; r.track = createTrack(g.world, route); await begin(route, false); goal = to ?? route.stops.length - 1; if (from) { r.track.at(route.stopS[from] - 45, q); g.traffic.clear(q.x, q.z, 60); g.bus.place(q.x, q.z, q.heading, q.y); g.shift.start(route, from); } along = r.track.project(g.bus.x, g.bus.z, route.stopS[from] - 45).along; wait = still = rev = t = gave = free = 0; held = ''; served = from - 1; turnEnd = -99; r.report = fresh(id, r.track.length); r.on = true; },
     stop() { r.on = false; },
+    take(T, done = -1) { const S = T.route.stopS; goal = S.length - 1; r.track = T; along = T.project(g.bus.x, g.bus.z, S.length ? Math.max(0, done < 0 ? S[0] - 30 : g.shift.along) : done < 0 ? undefined : done).along; wait = still = rev = t = idle = 0; served = S.length ? done : -1; r.report = fresh(T.route.id, T.length); r.on = true; },
     drive(dt) {
       const T = r.track; if (!r.on || !T) return; const b = g.bus, i = g.input as { steer: number; throttle: number; brake: number; handbrake: boolean }, R = r.report; t += dt; R.time = Math.round(t); const pr = T.project(b.x, b.z, along); along = pr.along; R.along = Math.round(along); if (Math.abs(pr.off) > R.offMax) { R.offMax = +Math.abs(pr.off).toFixed(1); R.offAt = Math.round(along); }
       if (T.bend(along - 3, along + 3) > 0.045) { let e = R.corners[R.corners.length - 1]; if (!e || along - turnEnd > 15) R.corners.push((e = { along: Math.round(along), off: 0, bumps: '' })); turnEnd = along; e.off = Math.max(e.off, +Math.abs(pr.off).toFixed(1)); }
@@ -46,3 +47,5 @@ export function createRobot(g: Game, step: (dt: number) => void, begin: (r: unkn
   g.events.on('bus:bump', (e) => { const c = r.report.corners[r.report.corners.length - 1]; if (r.on && c && along - turnEnd < 14 && !c.bumps.includes(e.what)) c.bumps += e.what + ' '; if (r.on && r.report.bumps.length < 80) r.report.bumps.push({ what: e.what, speed: +e.speed.toFixed(1), x: Math.round(e.x), z: Math.round(e.z), along: Math.round(along) }); }); g.events.on('offence', (e) => { if (r.on && e.kind === 'redlight') r.report.reds++; });
   return r;
 }
+/** For src/dev/dutier.ts: take over the shift that runs, or a road without stops, from where the bus is. Without stops the number is how far along the road to look for it. */
+export interface Robot { take(track: Track, served?: number): void }

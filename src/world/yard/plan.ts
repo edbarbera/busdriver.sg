@@ -56,6 +56,8 @@ export function way(bay: boolean): P[] {
 }
 
 export function inside(p: readonly P[], u: number, v: number): boolean { let l = false, r = false; for (let i = 0; i < p.length; i++) { const [a, b] = p[i], [c, d] = p[(i + 1) % p.length], k = (c - a) * (v - b) - (d - b) * (u - a); if (k > 0) l = true; else if (k < 0) r = true; } return !(l && r); }
+/** On the yard's tarmac, where the signs say 15. */
+export function inYard(x: number, z: number): boolean { const [u, v] = toYard(x, z); return v > 8 && v < FENCE.v && u > 0 && u < FENCE.u1 && TARMAC.some((p) => inside(p, u, v)); }
 /** A bus may stand here as long as it likes: in the yard, or at the stand before the first stop. */
 export function mayStand(x: number, z: number): boolean { const [u, v] = toYard(x, z); if (u < -75 || u > 96 || v < -8 || v > 48) return false; const s = SPOTS.stand; return Math.hypot(u - s[0], v - s[1]) < 8 || (v > 8 && TARMAC.some((p) => inside(p, u, v))); }
 

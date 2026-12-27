@@ -1,6 +1,6 @@
 // Shared contract. Owned by the lead. Read docs/CONTRACT.md before changing anything that imports from here.
 import type * as THREE from 'three';
-import type { DutyHud, DutyReport, DutyStage } from '../game/duty/api';
+import type { DutyHud, DutyKind, DutyReport, DutyStage } from '../game/duty/api';
 
 /** Quality tier: low = phones, mid = ordinary laptops, high = good GPUs. */
 export type Tier = 'low' | 'mid' | 'high';
@@ -218,7 +218,7 @@ export interface HudState {
   arrow: null | { angle: number; dist: number; label: string };  // off-screen objective, angle relative to camera, 0 = ahead
 }
 /** A shift put away half way: the phone closed the page, or the player went home. s belongs to shift.ts. */
-export interface Going { id: string; t: number; x: number; z: number; h: number; next: string; s: unknown }
+export interface Going { id: string; t: number; x: number; z: number; h: number; next: string; s: unknown; /** A whole duty, from duty.keep(). It stays until something else is started. */ duty?: { kind: DutyKind; kept: unknown } }
 export interface SaveData {
   going?: Going;
   v: 1; money: number; xp: number; hints: Record<string, 1>; routes: Record<string, { stars: number; best: number; plays: number }>;

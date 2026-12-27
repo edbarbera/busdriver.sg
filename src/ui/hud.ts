@@ -12,7 +12,7 @@ import './theme.css';
 import './hud.css';
 import type { EventBus, GameEvents, HudState, SpeakerKind, World } from '../core/types';
 import type { Input } from '../core/input';
-import { DUTY_ROUTE, type DutyHud, type DutyStage } from '../game/duty/api';
+import { DUTY_ROUTE, TOLERANCE, type DutyHud, type DutyStage } from '../game/duty/api';
 import { clamp } from '../core/shared';
 import { clock, css, esc, flag, h, hhmm, metres, mmss, money, replay, text, stopName } from './dom';
 import { face, ICON, KOPI, MEI, type IconName, stars } from './icons';
@@ -214,7 +214,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
       const n = Math.min(r.next, names.length - 1); nm(names[n] ?? ''); dist(metres(r.distToNext));
       for (let i = 0; i < beads.length; i++) beads[i](i === n ? 'next' : r.done[i] || (i < n ? 'past' : ''));
       const seg = n > 0 ? r.def.stopS[n] - r.def.stopS[n - 1] : Math.max(200, r.distToNext), p = n > 0 ? clamp(n - r.distToNext / Math.max(1, seg), n - 1, n) : 0; busX(`${(Math.round(p * GAP * 40) / 40).toFixed(3)}rem 0`); doneW(`${(p * GAP).toFixed(2)}rem`); trackX(`${(-(n > 0 ? n - 1 : 0) * GAP).toFixed(2)}rem 0`);
-      const L = r.late; lateTone(L > 30 ? 'late' : L < -30 ? 'early' : 'ok'); late(L > 30 || L < -30 ? mmss(Math.abs(L) - Math.abs(L) % 5) : 'On'); lateSub(L > 30 ? 'late' : L < -30 ? 'early' : 'time');
+      const L = r.late, over = L > (duty ? TOLERANCE.late : 30), under = L < -(duty ? TOLERANCE.early : 30) /* same limits as shift.ts */; lateTone(over ? 'late' : under ? 'early' : 'ok'); late(over || under ? mmss(Math.abs(L) - Math.abs(L) % 5) : 'On'); lateSub(over ? 'late' : under ? 'early' : 'time');
     } else stripIn(false);
     lamp(s.bell && s.mode === 'drive');
 
