@@ -119,15 +119,15 @@ export function createMind(S: Sim): Mind {
     if (c.police && c.h.siren) return false; const W = busWay(), B = S.bus, u = B.speed, v = c.speed, vm = Math.min(v0, Math.abs(k.turn) > 0.6 ? 6 : 14); let wait = false;
     for (const [q, f] of k.conf) {
       const od = W.get(q); if (od === undefined) continue; const inside = od <= 0, bend = Math.abs(q.turn) > 0.6;
-      const um = Math.max(u, bend ? 5 : 11);
+      const um = Math.max(u, bend ? 5.5 : 13.5), ua = 2.6; // she pulls away as hard as a small lorry
       if (f.merge && Math.abs(k.turn) < 0.6 && !bend) {
-        const cEnd = d + k.len, oEnd = od + q.len; if (cEnd < 0 || cEnd < oEnd - c.hl * 2 - 1 && eta(cEnd, v, v0) + 1.2 < eta(oEnd, u, um, 1.4)) continue; // well in front of it
+        const cEnd = d + k.len, oEnd = od + q.len; if (cEnd < 0 || cEnd < oEnd - c.hl * 2 - 1 && eta(cEnd, v, v0) + 1.2 < eta(oEnd, u, um, ua)) continue; // well in front of it
         const gap = Math.max(0.1, cEnd - oEnd - B.hl * 2), a = Math.max(cEnd > 14 ? -2 : -4, follow(v, v0, gap, u, c.gapS, c.gapT, c.acc, c.brk, S.busAcc)); if (a < mergeA) { mergeA = a; mergeO = B; mergeG = gap; } continue;
       }
       if (!inside && rank(c, k) > right(q) + 0.5) continue;
       const cin = d + f.a0, cout = d + f.a1 + c.hl * 2, oin = od + f.b0, oout = od + f.b1 + B.hl * 2; if (cout < 0 || oout < 0) continue;
       const to = f.merge ? late(d + k.len, c, vm) + Math.max(0, u - vm) * 0.15 : late(cout, c, vm); // into its lane: he has to be up to speed as well
-      if (eta(oin, u, um, 1.4) < to + 0.6 && Math.max(0, oout) / Math.max(u, 3) > eta(cin, v, vm) - 0.3) wait = true;
+      if (eta(oin, u, um, ua) < to + 0.6 && Math.max(0, oout) / Math.max(u, 3) > eta(cin, v, vm) - 0.3) wait = true;
     }
     return wait;
   };

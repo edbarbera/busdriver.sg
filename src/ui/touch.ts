@@ -8,7 +8,7 @@ import { ICON, type IconName } from './icons';
 
 export interface TouchState { prompt: HudState['prompt']; doorsOpen: boolean; indicator: -1 | 0 | 1; doorReady: boolean }
 /** The action behind a key name in HudState.prompt.key and in hints. */
-export const KEY_ACTION: Record<string, Action> = { E: 'use', F: 'door', ENTER: 'door', H: 'horn', C: 'camera', Z: 'indL', X: 'indR', L: 'lights', Q: 'radio', R: 'radio', M: 'map', ESC: 'pause', K: 'kneel', P: 'photo', T: 'pa', G: 'call', V: 'wiper', B: 'aircon' };
+export const KEY_ACTION: Record<string, Action> = { E: 'use', F: 'door', ENTER: 'door', H: 'horn', C: 'camera', Z: 'indL', X: 'indR', L: 'lights', Q: 'radio', R: 'radio', M: 'map', ESC: 'pause', K: 'kneel', P: 'photo', T: 'pa', G: 'call', V: 'wiper', B: 'aircon', TAB: 'term' };
 
 const WHEEL = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="#0d1113" stroke-opacity=".5" stroke-width="13.5"/><circle cx="50" cy="50" r="43" fill="none" stroke="#2a3135" stroke-width="10.5"/><circle cx="50" cy="50" r="45.4" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.6"/>
 <path d="M12 47c12-3 20-6 26-10h24c6 4 14 7 26 10v8c-12 0-18 2-23 7l-6 27h-18l-6-27c-5-5-11-7-23-7z" fill="#2a3135" stroke="#0d1113" stroke-opacity=".5" stroke-width="1.4"/><circle cx="50" cy="50" r="12.5" fill="#1a2023" stroke="#fff" stroke-opacity=".2" stroke-width="1.2"/><path d="M50 3.5v7" stroke="#ffab2e" stroke-width="5"/>

@@ -8,7 +8,7 @@ import { createTouch, type TouchState } from '../ui/touch';
 import { clamp, damp } from './shared';
 import type { Mode, SaveData } from './types';
 
-export type Action = 'door' | 'horn' | 'use' | 'camera' | 'indL' | 'indR' | 'lights' | 'radio' | 'map' | 'pause' | 'kneel' | 'jump' | 'photo' | 'back' | 'ok' | 'pa' | 'call' | 'wiper' | 'aircon';
+export type Action = 'door' | 'horn' | 'use' | 'camera' | 'indL' | 'indR' | 'lights' | 'radio' | 'map' | 'pause' | 'kneel' | 'jump' | 'photo' | 'back' | 'ok' | 'pa' | 'call' | 'wiper' | 'aircon' | 'term';
 export type Nav = 'up' | 'down' | 'left' | 'right';
 export type Device = 'keys' | 'touch' | 'pad';
 export interface Input {
@@ -21,6 +21,7 @@ export interface Input {
   device: Device; read(dt: number): void; setMode(m: Mode, cam: string): void; enabled: boolean;
   /** Last radio press: -1 = Q, 1 = R / next. */
   radioDir: -1 | 1;
+  /** The captain has a terminal to use: Tab presses 'term', and the number keys end up in digits. */ term: boolean; digits: number[];
   /** Press an action from code or an on-screen button. */
   tap(a: Action): void;
   /** Call at start and after settings change. Tilt asks iOS for permission, so call it from a click then. */
@@ -59,12 +60,12 @@ export function createInput(root: HTMLElement): Input {
 
   const me: Input = {
     steer: 0, throttle: 0, brake: 0, handbrake: false, moveX: 0, moveY: 0, run: false, lookX: 0, lookY: 0, feel: { steer: 1, more: 1, brake: 1 },
-    device: matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0 ? 'touch' : 'keys', enabled: true, radioDir: 1,
+    device: matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0 ? 'touch' : 'keys', enabled: true, radioDir: 1, term: false, digits: [],
     spent: (a) => { if (a) fresh.delete(a); else fresh.clear(); }, pressed: (a) => fresh.has(a), held: (a) => (hold.get(a) ?? 0) > 0,
     tap: press,
     setMode(m, cam) { if (m !== mode) { mode = m; letGo(); if (m !== 'walk') unlock(); } touch.setMode(m, cam); },
     configure(o) { if (o.steer) touch.setSteer(o.steer); if (o.invertY !== undefined) invert = o.invertY ? -1 : 1; },
-    capture(fn) { grab = fn; letGo(); queue.clear(); if (fn) unlock(); touch.el.toggleAttribute('data-off', !!fn); },
+    capture(fn) { grab = fn; letGo(); queue.clear(); me.digits.length = 0; if (fn) unlock(); touch.el.toggleAttribute('data-off', !!fn); },
     touchState: (s) => touch.state(s),
     rumble(k, ms) {
       if (me.device === 'touch') navigator.vibrate?.(Math.min(ms, 20 + k * 80));
@@ -127,9 +128,9 @@ export function createInput(root: HTMLElement): Input {
       else if (!e.repeat && (e.code === 'Escape' || e.code === 'Backspace')) { e.preventDefault(); grab('back'); } else if (!e.repeat && e.code === 'KeyM') grab('map');
       return;
     }
-    if (field || e.code === 'Tab') return;
+    if (e.code === 'Tab' && !field && me.term && mode === 'drive' && playing()) { e.preventDefault(); ring(false); if (!e.repeat) press('term'); return; } if (field || e.code === 'Tab') return;
     if (/^(Arrow|Space|Backspace|Enter)/.test(e.code)) { e.preventDefault(); if (el !== document.body) el.blur?.(); }
-    if (e.repeat) return; down.add(e.code);
+    if (e.repeat) return; down.add(e.code); const num = /^(?:Digit|Numpad)(\d)$/.exec(e.code); if (num) { if (me.term && mode === 'drive' && playing()) me.digits.push(+num[1]); return; }
     const a = e.code === 'Space' ? (mode === 'walk' ? 'jump' : null) : e.code === 'Enter' && mode !== 'drive' ? 'ok' : KEYS[e.code]; if (!a) return;
     setHeld(a, true); press(a); if (e.code === 'KeyQ') me.radioDir = -1;
   });

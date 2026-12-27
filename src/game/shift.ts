@@ -178,11 +178,11 @@ export function createShift(g: Game): Shift {
       clock = real = light = scanT = lostT = hintT = slosh = smooth = sum = sumT = chain = chainT = closeT = touchT = shaves = fares = onTime = accWas = latWas = fidget = lateSaid = 0; ripple = { brake: 0, turn: 0 }; moving = lost = false; close.clear();
       if (k) { const at = track.project(g.bus.x, g.bus.z, k.along); self.along = at.along; self.off = Math.abs(at.off); first = k.first; self.done = [...k.done]; self.score = k.score; self.combo = k.combo; self.comfort = k.comfort; tally = structuredClone(k.tally); [origin, clock, real, sum, sumT, shaves, fares, onTime, lateSaid] = k.n; moving = true; }
       if (g.duty.on) (g.pax as Partial<PaxPlus>).resume?.(k?.riders ?? []);
-      g.bus.model.setBlind(route.service, stopName(route.to)); g.events.emit('shift:start', { route }); goOn(self.next);
+      if (!g.duty.on /* there the captain sets it */) g.bus.model.setBlind(route.service, stopName(route.to)); g.events.emit('shift:start', { route }); goOn(self.next);
     },
     stop() {
       if (phase !== 'off') { g.save.stats.km += (g.bus.odo - odo0) / 1000; marker(false); objective(null); g.persist(); }
-      phase = 'off'; self.route = null; self.done = []; track = null; g.bus.model.setBlind('', 'Off service'); close.clear();
+      phase = 'off'; self.route = null; self.done = []; track = null; if (!g.duty?.on) g.bus.model.setBlind('', 'Off service'); close.clear();
     },
     update(dt) {
       if (phase === 'off' || !track) return;

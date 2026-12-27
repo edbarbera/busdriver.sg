@@ -22,10 +22,10 @@ const SALOON: DutyJob = { id: 'saloon', key: 'E', text: 'Look through the saloon
 interface Kept { v: 1; route: string; kind: DutyKind; stage: DutyStage; trip: number; clock: number; signedOn: number; plan: DutyPlan; totals: DutyTotals; checked: number; leg: number; bus: Spot; me: Spot | null; s: unknown; /** Everything beside the driving. */ day?: { faults: Fault[]; found: string[]; saw: boolean; tasks: TasksKept } }
 
 export function createDuty(g: Game): Duty {
-  const yard: Yard = createYard(g), blankHud: DutyHud = { stage: 'signon', clock: 0, line: '', due: null, trip: 0, trips: 0, skip: null, jobs: [] }, hud = { ...blankHud }, use = { key: 'E', text: '', act() {} };
+  const yard: Yard = createYard(g), blankHud: DutyHud = { stage: 'signon', clock: 0, line: '', due: null, trip: 0, trips: 0, skip: null, jobs: [] }, hud: DutyHud = { ...blankHud }, use = { key: 'E', text: '', act() {} };
   let on = false, busy = false /* being put somewhere: black screen, the clock stands */, run = 0 /* start() that was overtaken by another one stops here */, stage: DutyStage | null = null, plan: DutyPlan | null = null, trip = 0, clock = 0, signedOn = 0, kind: DutyKind = 'short', loop: Loop | null = null, loopIs = '';
   let leg = 0, over = false /* everybody is off */, tidy = 0 /* seconds until the finished trip is cleared away */, away = 0 /* metres driven since the stage began */, odo = 0, ate = false, prompt: Duty['prompt'] = null, dest: Spot | null = null, lit = '', mine: Objective | null = null;
-  let push = 0 /* pedals, while they are legs */, wait = 0 /* seconds until the next step of the same stage */, held = 0, saw = true /* the saloon was looked through since the last trip */, wiped = false, drank = false, found: string[] = [] /* lost property not handed in yet */, spot: P2 | null = null, sat = false /* in the driver's seat for the five things in the cab, whatever the camera was before */;
+  let asked = '' /* the check on the terminal that it has been opened for */, push = 0 /* pedals, while they are legs */, wait = 0 /* seconds until the next step of the same stage */, held = 0, saw = true /* the saloon was looked through since the last trip */, wiped = false, drank = false, found: string[] = [] /* lost property not handed in yet */, spot: P2 | null = null, sat = false /* in the driver's seat for the six things in the cab, whatever the camera was before */;
   const count = createCount(g, () => on, () => on && stage === 'trip'), note = (l: string) => count.t.notes.push(l), done = (name: string, ok = true) => count.work(name, ok), check = createCheck(g, { work: () => done('Checks before leaving'), fixed(_, name) { clock += 180; note(`${name}: found and fixed before leaving`); g.audio?.play('tyre_kick'); g.hud.toast('Workshop has fixed it', 'Three minutes, and a story about their son', 'good'); }, left(_, name) { note(`${name}: found, and left like that`); } });
   const tasks = createTasks(g, () => count, () => on), saloon = createSaloon(g, {
     found(what) { found.push(what); done('Lost property'); g.hud.toast(what.replace(/^./, (c) => c.toUpperCase()), 'Hand it in at the desk later', 'good'); if (tasks.lost === what) { tasks.lost = null; tell(`You found the ${what}? Wah. They will cry. Again.`); } }, swept() { done('Saloon swept'); }, woken() { done('Sleeping passengers woken'); },
@@ -63,7 +63,7 @@ export function createDuty(g: Game): Duty {
 
   // ---- from one stage to the next
   const rise = () => { if (sat && g.view === 'cockpit') g.view = 'chase'; sat = false; };
-  function enter(s: DutyStage) { if (stage === 'check') { check.end(); rise(); } stage = s; leg = 0; away = wait = held = 0; spot = null; odo = g.bus.odo; ate = false; prompt = null; if (s === 'check') check.begin(0); if (s === 'trip') { objective(null); mark(null); aim.at = null; } g.events.emit('duty:stage', { stage: s, trip }); }
+  function enter(s: DutyStage) { if (stage === 'check') { check.end(); rise(); } stage = s; leg = 0; away = wait = held = 0; spot = null; odo = g.bus.odo; ate = false; prompt = null; asked = ''; if (s === 'check') check.begin(0); if (s === 'trip') { objective(null); mark(null); aim.at = null; } g.events.emit('duty:stage', { stage: s, trip }); }
   /** Bus to a place, behind a black screen if it is far or not drawn yet. */
   async function move(to: Spot) {
     const mineRun = run; busy = true; dest = to; prompt = null;
@@ -96,9 +96,10 @@ export function createDuty(g: Game): Duty {
         if (onFoot()) { if (k) { say(k.line, `${check.done + 1} of ${check.of}, round the bus`, check.spot); offer(check.spot, k.reach, k.text, check.act); } return; }
         say('Walk round the bus first', 'Or press the pedal and hope for the best'); held = push > 0.004 ? held + dt : 0; if (held > 0.7) { for (let n = check.hurry(); n > 0; n--) done('Checks before leaving', false); g.events.emit('complaint', { level: g.law.level, delta: 0.1, why: 'No check before leaving' }); tell('Captain, you never check the bus! Next time, one round first.'); } return;
       }
-      if (onFoot()) { say('All good. Get in the bus', 'Five things in the cab, then we go'); return; }
+      if (onFoot()) { say('All good. Get in the bus', 'Six things in the cab, then we go'); return; }
       if (!sat && g.view === 'chase') { sat = true; g.view = 'cockpit'; }
-      if (!k) { press(check.answer, () => {}, ''); return; } say(k.line, to); press(k.text, check.act, k.key); if ((k.id === 'wipers' && g.bus.wipers) || (k.id === 'brake' && g.input.handbrake)) check.act();
+      if (!k) { press(check.answer, () => {}, ''); return; } say(k.line, to); const T = tasks.term; if (k.id === 'console' || k.id === 'sign') { if (k.id === 'console' ? T.user : T.sign === 'route' && T.at === null) { check.act(); return; } if (asked !== k.id) { T.open(); if (T.at) asked = k.id; } if (T.at) press(k.id === 'sign' ? (T.want === null ? '' : `Press ${T.want}`) : `Type ${T.code}`, () => {}, ''); else press(k.text, () => T.open(), 'Tab'); return; }
+      press(k.text, check.act, k.key); if ((k.id === 'wipers' && g.bus.wipers) || (k.id === 'brake' && g.input.handbrake)) check.act();
     },
     runout() {
       const b = g.bus; if (leg === 0 && (far(b, yard.gate) < 14 || far(b, yard.stand) < 14)) leg = 1; if (onFoot()) { say('Get back in the bus'); return; }
@@ -114,7 +115,7 @@ export function createDuty(g: Game): Duty {
     break() {
       const p = yard.rest, end = now().dep - BACK; if (clock >= end) { enter('layover'); return; }
       idle(); if (onFoot() && !ate) say('Meal break', `Until ${hhmm(end)}. Go and eat`, p); else say('Meal break', `Until ${hhmm(end)}`);
-      if (!ate) offer(p, 2.2, 'Eat your lunch', () => { ate = true; g.audio?.play('eat'); g.hud.toast('Chicken rice', `Slowly eat. Back at the bus ${hhmm(end)}`, 'good'); });
+      if (!ate) offer(p, 2.2, 'Eat your lunch', () => { ate = true; g.audio?.play('eat'); g.hud.toast(tasks.term.meal ?? 'Chicken rice', `Slowly eat. Back at the bus ${hhmm(end)}`, 'good'); });
     },
     runin() { if (onFoot()) { say('Get back in the bus'); return; } say('Drive back to the yard', 'Off service', yard.gate, yard.gate); if (far(g.bus, yard.gate) < 12) enter('park'); },
     park() { if (onFoot()) { say('Get back in the bus'); return; } const b = g.bus; say('Park in your bay', 'Then put her to bed', yard.bay, yard.bay); if (stood() && far(b, yard.bay) < 4 && Math.abs(Math.sin(b.heading - yard.bay.h)) < 0.4 && !b.doorsWant) enter('signoff'); },
@@ -122,6 +123,7 @@ export function createDuty(g: Game): Duty {
       const b = g.bus, p = yard.desk; if (wait > 0) { wait -= dt; press('', () => {}, ''); return; }
       if (leg < 3) { if (onFoot()) { say('Get back in the bus', 'She is not asleep yet'); return; }
         if (leg === 0) { const set = () => { leg = 1; wait = 0.6; g.audio?.play('park_brake'); }; say('Put on the parking brake', 'Then the engine, then the saloon'); press('Parking brake', set, 'Space'); if (g.input.handbrake) set(); }
+        else if (leg === 1 && tasks.term.user) { say('Log off at the terminal', 'Then the engine'); if (tasks.term.at) press('Log off', () => {}, ''); else press('Log off at the terminal', () => tasks.term.logOff(), 'Tab'); if (asked !== 'bye') { tasks.term.logOff(); if (tasks.term.at) asked = 'bye'; } }
         else if (leg === 1) { say('Switch off the engine'); press('Switch off the engine', () => { leg = 2; wait = 1.2; b.head = false; b.wipers = 0; g.audio?.play('engine_off'); }); }
         else { say('Look through the saloon', 'Nobody sleeps here tonight'); press('Look through the saloon', () => saloon.start(tasks.lost)); } return; }
       if (!onFoot()) { say('Get off the bus', leg < 5 ? 'One last look round her' : 'Sign off at the desk'); return; }
@@ -142,13 +144,13 @@ export function createDuty(g: Game): Duty {
     yard,
     get on() { return on; }, get stage() { return stage; }, get plan() { return plan; }, get trip() { return trip; }, get clock() { return clock; }, get totals() { return count.t; }, get late() { return late(); },
     get prompt() { return on && !busy ? prompt : null; }, get engine() { return !on || (stage === 'signon' ? false : stage === 'check' ? check.engine : stage === 'signoff' ? leg < 2 : true); },
-    key(k) { if (on && !busy && self.engine && !onFoot() && !saloon.on) tasks.key(k); },
+    get term() { return on ? tasks.term : undefined; }, key(k) { if (on && !busy && self.engine && !onFoot() && !saloon.on) tasks.key(k); },
     pedals(i) { if (!on || (self.engine && !saloon.on)) return; push = i.throttle - i.brake; i.throttle = i.brake = 0; i.handbrake = saloon.on; }, get hud() { return on ? hud : null; }, get way() { return on && aim.at ? road.line : null; }, get lead() { return on && aim.at ? road.lead : null; },
     async start(k, again) {
       self.stop(); const mineRun = run, r = route(), old = again as Kept | undefined, keep = old?.v === 1 && old.route === r.id ? old : null; // another service than before: the kept trip means nothing, a new day begins
-      kind = keep?.kind ?? k; plan = keep ? structuredClone(keep.plan) : planDuty(kind, line().total); trip = keep?.trip ?? 0; clock = keep?.clock ?? plan.signOn; signedOn = keep?.signedOn ?? clock; stage = keep?.stage ?? 'signon'; on = true; Object.assign(hud, blankHud); times(); g.sky.setHour((clock / 3600) % 24);
+      kind = keep?.kind ?? k; plan = keep ? structuredClone(keep.plan) : planDuty(kind, line().total); trip = keep?.trip ?? 0; clock = keep?.clock ?? plan.signOn; signedOn = keep?.signedOn ?? clock; stage = keep?.stage ?? 'signon'; on = true; Object.assign(hud, blankHud); hud.term = tasks.term; times(); g.sky.setHour((clock / 3600) % 24);
       if (!(await move(keep?.bus ?? yard.bay)) || mineRun !== run) return; const me = keep ? keep.me : { ...yard.desk };
-      count.reset(keep?.totals); odo = g.bus.odo; leg = keep?.leg ?? 0; wait = held = 0; found = [...(keep?.day?.found ?? [])]; saw = keep?.day?.saw ?? true; wiped = drank = false; tasks.start(keep?.day?.tasks); g.bus.auto = false; g.bus.wipers = 0; g.bus.head = !!keep && g.env.night > 0.4; if (keep?.day) check.faults = structuredClone(keep.day.faults); else check.roll(); check.begin(keep?.checked ?? 0);
+      count.reset(keep?.totals); odo = g.bus.odo; leg = keep?.leg ?? 0; wait = held = 0; found = [...(keep?.day?.found ?? [])]; saw = keep?.day?.saw ?? true; wiped = drank = false; tasks.start(keep?.day?.tasks, !!keep && stage !== 'signon' && stage !== 'check'); g.bus.auto = false; g.bus.wipers = 0; g.bus.head = !!keep && g.env.night > 0.4; if (keep?.day) check.faults = structuredClone(keep.day.faults); else check.roll(); check.begin(keep?.checked ?? 0);
       if (stage === 'trip') depart(keep?.s); else g.events.emit('duty:stage', { stage, trip }); if (me) walkTo(me);
     },
     stop() { run++; if (!on) return; check.end(); rise(); saloon.stop(); tasks.stop(); g.bus.auto = true; g.bus.wipers = 0; mark(null); if (g.objective === mine) objective(null); on = busy = false; stage = null; dest = null; over = false; prompt = null; tidy = 0; aim.at = null; road.update(null, false, 1); if (g.shift.route) g.shift.stop(); },
@@ -164,7 +166,7 @@ export function createDuty(g: Game): Duty {
     update(dt) {
       if (!on || busy || !stage || !plan || (g.mode !== 'drive' && g.mode !== 'walk')) return; clock += dt; count.step(dt); away += Math.max(0, g.bus.odo - odo); odo = g.bus.odo; prompt = null; times();
       if (tidy > 0 && (tidy -= dt) <= 0 && stage !== 'trip') g.shift.stop();
-      if (saloon.on) { say('Walk down the aisle', 'Look left and right'); saloon.step(dt, push); prompt = saloon.prompt; } else STEPS[stage](dt); push = 0; if (!on || busy) return; times();
+      if (saloon.on) { say('Walk down the aisle', 'Look left and right'); saloon.step(dt, push); prompt = saloon.prompt; } else STEPS[stage](dt); tasks.term.step(dt, !onFoot() && !saloon.on && stage !== 'signon'); push = 0; if (!on || busy) return; times();
       if (stage !== 'signon' && stage !== 'check' && stage !== 'signoff') tasks.step(dt, stage === 'trip' && !over, late() ?? 0); hud.jobs = !saw && (stage === 'layover' || stage === 'break') ? [...tasks.jobs, SALOON] : tasks.jobs;
       road.update(onFoot() ? null : aim.at, stage === 'runin' || stage === 'park', dt);
     },

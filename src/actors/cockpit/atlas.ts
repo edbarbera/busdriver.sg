@@ -1,6 +1,7 @@
 // All flat pictures in the cab: dial faces, switch icons, signs, stickers (one 1024 canvas) and the live driver's screen (a small second canvas).
 import * as THREE from 'three';
 import { makeCanvas } from '../../world/canvas';
+import { paintTerm, type TermView } from './console';
 import type { Rect } from './kit';
 
 const S = 1024;
@@ -105,17 +106,18 @@ export function paintAtlas(): HTMLCanvasElement {
   return c;
 }
 
-export interface ScreenInfo { service: string; nextStop: string; late: number; clock: string; pax: number; bell: boolean; gear: string; speed: number; limit: number }
+export interface ScreenInfo { service: string; nextStop: string; late: number; clock: string; pax: number; bell: boolean; gear: string; speed: number; limit: number; /** On duty: the captain's terminal instead of the plain console. */ term?: { view: TermView; rev: number } }
 /** The driver's console (upper part) and the small gear display between the dials (bottom strip). Redraws only when a shown value changes. */
 export class Screen {
-  readonly canvas = makeCanvas(512, 416); readonly tex: THREE.CanvasTexture; private key = ''; private g: CanvasRenderingContext2D;
+  readonly canvas = makeCanvas(1024, 832); readonly tex: THREE.CanvasTexture; private key = ''; private g: CanvasRenderingContext2D;
   static readonly console: Rect = { u0: 0, u1: 1, v0: 96 / 416, v1: 1 };
   static readonly gear: Rect = { u0: 0, u1: 0.5, v0: 0, v1: 92 / 416 };
-  constructor() { this.g = this.canvas.getContext('2d')!; this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 4; }
+  constructor() { this.g = this.canvas.getContext('2d')!; this.g.scale(2, 2); this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 4; }
   draw(s: ScreenInfo) {
     const min = Math.round(Math.abs(s.late) / 60), when = min === 0 ? 'ON TIME' : `${min} MIN ${s.late > 0 ? 'LATE' : 'EARLY'}`, col = min === 0 ? '#59d98a' : s.late > 0 ? (min > 2 ? '#ff6b57' : '#ffb63d') : '#5fc3ff';
-    const over = s.limit > 0 && s.speed > s.limit + 3, key = [s.service, s.nextStop, when, s.clock, s.pax, s.bell, s.gear, s.limit, over].join('|'); if (key === this.key) return; this.key = key;
+    const over = s.limit > 0 && s.speed > s.limit + 3, key = s.term ? [s.term.rev, s.gear, s.limit, over].join('|') : [s.service, s.nextStop, when, s.clock, s.pax, s.bell, s.gear, s.limit, over].join('|'); if (key === this.key) return; this.key = key;
     const g = this.g, T = (t: string, x: number, y: number, px: number, c: string, al: CanvasTextAlign = 'left', w = 700, max?: number) => { g.font = `${w} ${px}px ${FONT}`; g.textAlign = al; g.textBaseline = 'middle'; g.fillStyle = c; g.fillText(t, x, y, max); };
+    if (s.term) paintTerm(g, s.term.view); else {
     g.fillStyle = '#07131c'; g.fillRect(0, 0, 512, 416); g.fillStyle = '#10303f'; g.fillRect(0, 0, 512, 46);
     T(s.clock, 18, 25, 28, '#e8f4f8'); T(`${s.pax} on board`, 494, 25, 24, '#a9c9d6', 'right', 600);
     g.fillStyle = '#f0b429'; g.beginPath(); g.roundRect(16, 62, 178, 96, 10); g.fill(); T(s.service || '--', 105, 112, 70, '#141005', 'center', 800, 164);
@@ -125,7 +127,7 @@ export class Screen {
     g.font = `700 40px ${FONT}`; const words = (s.nextStop || 'Not in service').split(' '), lines = ['']; for (const w of words) { const t = (lines[lines.length - 1] + ' ' + w).trim(); if (g.measureText(t).width > 478 && lines[lines.length - 1] && lines.length < 2) lines.push(w); else lines[lines.length - 1] = t; }
     lines.forEach((l, i) => T(l, 18, lines.length > 1 ? 218 + i * 41 : 226, 40, '#ffffff', 'left', 700, 478));
     if (s.bell) { g.fillStyle = '#d8281c'; g.fillRect(0, 274, 512, 46); T('BELL  ·  STOPPING', 256, 298, 28, '#fff', 'center', 800); }
-    else { g.fillStyle = '#0d2532'; g.fillRect(0, 274, 512, 46); T('MSG   No new message', 18, 298, 20, '#6f93a3', 'left', 600); }
+    else { g.fillStyle = '#0d2532'; g.fillRect(0, 274, 512, 46); T('MSG   No new message', 18, 298, 20, '#6f93a3', 'left', 600); } }
     g.fillStyle = '#0a0f08'; g.fillRect(0, 324, 256, 92); T(s.gear, 14, 372, 74, '#d8f27a', 'left', 800); 
     g.strokeStyle = over ? '#ff5a45' : '#d8f27a'; g.lineWidth = 6; g.beginPath(); g.arc(196, 370, 37, 0, 7); g.stroke(); T(String(Math.round(s.limit)), 196, 373, 38, over ? '#ff5a45' : '#d8f27a', 'center', 800);
     this.tex.needsUpdate = true;

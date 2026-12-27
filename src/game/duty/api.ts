@@ -1,6 +1,7 @@
 // The contract of duty mode: one captain's day on service 121, from sign-on to sign-off. Types and small shared facts only, no behaviour.
 // duty.ts runs the day and owns the clock; shift.ts stays in charge of one trip; yard.ts knows the places; ui/ shows it; the report reads DutyReport.
 import type { RouteDef, System } from '../../core/types';
+import type { TermView } from '../../actors/cockpit/console';
 import type { Game } from '../api';
 
 /** The service a duty is driven on. */
@@ -33,9 +34,16 @@ export const TOLERANCE = { early: 60, late: 180 } as const;
 export interface DutyReport { route: RouteDef; plan: DutyPlan; /** Real times. */ signedOn: number; signedOff: number; totals: DutyTotals }
 
 /** A small job beside the driving: which key, a few words, and how long it stays open (of = 0: as long as this part of the day lasts). */
-export interface DutyJob { id: string; key: string; text: string; left: number; of: number }
+export interface DutyJob { id: string; key: string; text: string; left: number; of: number; /** Done on the terminal: the keys from its first page. A last one that is missing is up to the captain. */ path?: readonly number[] }
 /** Keys that only mean something on duty. */
 export type DutyKey = 'pa' | 'call' | 'wiper' | 'aircon';
+
+/** The terminal beside the wheel, for whoever draws it and presses its keys. */
+export interface DutyTerm {
+  view: TermView; /** Grows when the view changes. */ rev: number; /** In the captain's hands, and how it is shown: the real one on the dash while the bus stands, else a panel on the picture. null = nobody looks at it. */ readonly at: 'cab' | 'pad' | null;
+  /** Keys pressed so far, and the last one: for the hand that presses them. */ taps: number; last: number; /** The key that brings the captain on, null when nothing is wanted. */ readonly want: number | null;
+  toggle(): void; press(n: number): void; back(): void;
+}
 
 /** What the screen shows of a duty. */
 export interface DutyHud {
@@ -45,6 +53,7 @@ export interface DutyHud {
   trip: number /* from 1, 0 before the first */; trips: number;
   /** Waiting that may be skipped now, with what the button says. */ skip: string | null;
   /** Small jobs open now, the most urgent first. */ jobs: readonly DutyJob[];
+  term?: DutyTerm;
 }
 
 export interface Duty extends System {
@@ -63,7 +72,7 @@ export interface Duty extends System {
   /** The one thing the use key does here, or null. */ readonly prompt: null | { key: string; text: string; act(): void };
   readonly hud: DutyHud | null;
   /** The engine runs. Always true without a duty. */ readonly engine: boolean;
-  /** One of the keys of a duty was pressed in the driver's seat. */ key(k: DutyKey): void;
+  /** One of the keys of a duty was pressed in the driver's seat. */ key(k: DutyKey): void; readonly term?: DutyTerm;
   /** Takes the pedals while the engine is off or the captain walks through the saloon. Before the bus reads them. */ pedals(i: { throttle: number; brake: number; handbrake: boolean }): void;
 }
 

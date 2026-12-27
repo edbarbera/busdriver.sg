@@ -19,7 +19,8 @@ const WALK = [
 const CAB = [
   { id: 'seat', text: 'Set the seat and the mirrors', line: 'Make yourself comfortable', reach: 0, note: 'The last captain was a giant', sound: 'seat_adjust' },
   { id: 'engine', text: 'Start the engine', line: 'Start the engine', reach: 0, note: 'Air pressure coming up', sound: 'key_turn' },
-  { id: 'console', text: 'Sign on at the console', line: 'Tell the console who drives', reach: 0, note: 'Hello, captain', sound: 'panel_button' },
+  { id: 'console', text: 'Sign on at the terminal', line: 'Type your captain number', reach: 0, note: 'Hello, captain', sound: 'panel_button', key: 'Tab' },
+  { id: 'sign', text: 'Set the sign to 121', line: 'Set the sign to 121', reach: 0, note: 'Now everybody knows where you go', sound: 'ui_tick', key: 'Tab' },
   { id: 'wipers', text: 'Try the wipers', line: 'Try the wipers', reach: 0, note: 'V turns them on, faster, and off', sound: 'ui_tick', key: 'V' },
   { id: 'brake', text: 'Try the parking brake', line: 'Try the parking brake', reach: 0, note: 'Holds like a mother-in-law', sound: 'park_brake', key: 'Space' },
 ] as const satisfies readonly Item[];

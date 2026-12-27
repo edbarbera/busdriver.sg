@@ -187,6 +187,11 @@ export const SFX = {
   spoon: { g: 0.15, ref: 4, max: 25, gap: 0.1, v: 3, f: (v) => { const t = new Tape(1.4), r = rand(95 + v), f = 2650 + 260 * v; for (let i = 0; i < 6 + v; i++) t.modes(i * 0.155 + 0.012 * r(), [[f * (1 + 0.02 * r()), 0.6, 0.12], [f * 1.94, 0.45, 0.08], [f * 2.87, 0.3, 0.05]], 0.5 + 0.5 * r()); return finish(room1(t, 0.5, 0.18, 0.2)); } },
   plates: { g: 0.16, ref: 5, max: 30, gap: 0.1, v: 3, f: (v) => { const t = new Tape(0.8), r = rand(99 + v); for (let i = 0; i < 5; i++) { const f = 1700 + 1500 * r(); t.modes(0.4 * r() ** 1.5, [[f, 0.7, 0.09], [f * 1.62, 0.5, 0.07], [f * 2.4, 0.4, 0.05], [f * 3.3, 0.25, 0.03]], 0.4 + 0.6 * r()); } return finish(room1(t, 0.5, 0.2, 0.2)); } },
   // ---- screens and the radio dial
+  // The captain's terminal and the seat belt
+  term_beep: { g: 0.13, ref: 3, max: 12, gap: 0.04, f: () => cardBeep(1480, 1, 0.045, 0, [1, 0.2, 0.1]) },
+  term_no: { g: 0.2, ref: 3, max: 12, gap: 0.2, f: () => cardBeep(392, 2, 0.12, 0.05, [1, 0.1, 0.4, 0, 0.2]) },
+  term_msg: { g: 0.2, ref: 3, max: 14, gap: 0.3, f: () => { const t = new Tape(0.6); t.tone(0, 0.11, 1175, 0.8, { h: [1, 0.15, 0.1], att: 0.003, rel: 0.02 }).tone(0.13, 0.3, 1568, 0.8, { h: [1, 0.15, 0.1], att: 0.003, dec: 0.12, rel: 0.04 }); return mono(t, 0.8); } },
+  belt_click: { g: 0.24, ref: 3, max: 10, gap: 0.3, f: () => { const t = new Tape(0.75), r = rand(181); for (let i = 0; i < 11; i++) t.burst(0.02 + i * 0.03, 0.02, r, 'bp', 1900 + 60 * i, 1.2, 0.14, 0.001, 0.005); click(t, 0.46, 1, r, 1250); click(t, 0.5, 0.6, r, 2100); return mono(t, 0.85); } },
   ui_tick: { g: 0.13, f: () => { const t = new Tape(0.05); t.modes(0, [[2100, 0.8, 0.028], [3300, 0.35, 0.016]]); return mono(t, 0.8); } },
   shutter: { g: 0.45, f: () => { const t = new Tape(0.22); t.modes(0, [[2600, 0.7, 0.012], [4100, 0.5, 0.01], [900, 0.4, 0.02]]).modes(0.085, [[2100, 0.8, 0.016], [3500, 0.5, 0.012], [700, 0.5, 0.03]]); return mono(t, 0.8); } },
   ui_click: { g: 0.2, f: () => { const t = new Tape(0.09); t.modes(0, [[1250, 0.8, 0.05], [2500, 0.4, 0.03]]).tone(0, 0.05, 420, 0.35, { dec: 0.012 }); return mono(t, 0.8); } },

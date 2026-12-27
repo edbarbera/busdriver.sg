@@ -7,8 +7,11 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 |---|---|
 | `src/game/duty/api.ts` | The contract: stages, plan, totals, report, yard. Change it only together with everybody who reads it |
 | `src/game/duty.ts`, `src/game/duty/` | The state machine and the duty clock, a layer above `shift.ts` |
-| `src/game/duty/check.ts` | Before the bus may leave: seven things round it, five in the cab, and what may be broken |
+| `src/game/duty/check.ts` | Before the bus may leave: seven things round it, six in the cab, and what may be broken |
 | `src/game/duty/tasks.ts` | The small jobs beside the driving: radio, announcements, aircon, wipers, lamps, warning lights, cards, doors |
+| `src/game/duty/terminal.ts`, `tap.ts` | The captain's terminal: its pages and keys, messages from control, reports, the sign, tickets. `tap.ts` turns a click on the glass into a key |
+| `src/actors/cockpit/console.ts` | How a `TermView` is painted, for the screen on the dash and the panel on the picture |
+| `src/game/foot/climb.ts` | Getting in and out through the captain's eyes (also outside a duty) |
 | `src/game/duty/chair.ts` | The passenger in a wheelchair and the ramp |
 | `src/game/duty/saloon.ts` | The walk through the empty bus: lost property, litter, somebody asleep |
 | `src/game/duty/yard.ts` | The places of the yard at Shenton Way (sign-on desk, bay, rest corner, gate, stand) |
@@ -31,16 +34,20 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 | Stage | What the captain does | Ends when |
 |---|---|---|
 | `signon` | on foot to the desk: breathalyser, then sign on | signed on |
-| `check` | on foot round the bus, one press each; then the cab: seat, engine, console, wipers (V), parking brake (Space). Up to two things are broken: call the workshop (3 min on the clock) or leave it | all done. Pressing the pedal in the cab without the walk starts the engine at once, and is a complaint |
+| `check` | on foot round the bus, one press each; then the cab: seat, engine, captain number and sign on the terminal, wipers (V), parking brake (Space). Up to two things are broken: call the workshop (3 min on the clock) or leave it | all done. Pressing the pedal in the cab without the walk starts the engine at once, and is a complaint |
 | `runout` | bay, gate, stand, off service | the bus stands at the stand or at the first stop |
 | `layover` | looks through the saloon, cleans the windscreen, buys a drink, waits; the skip button (N) leaves the wait out | 90 s before the departure, with the captain in the bus |
 | `trip` | `shift.ts`, and the small jobs of `tasks.ts` | `shift:end` |
 | `break` | gets off, eats at the rest corner; can be skipped (N) | 5 min before the next departure |
 | `runin`, `park` | gate, then bay | the bus stands in the bay with shut doors |
-| `signoff` | parking brake, engine off, saloon, new damage, charger or fuel, lost property, key | `duty:end` |
+| `signoff` | parking brake, log off at the terminal, engine off, saloon, new damage, charger or fuel, lost property, key | `duty:end` |
 
 - Timetable and pay: `src/game/duty/timetable.ts`, with sources and dates. Pay = hours of the plan x $18, less fines, never below zero. A trip pays nothing by itself in a duty, and fines off service come from the same pay. Whoever signs off early (pause menu) is paid up to that minute.
-- Small jobs: `DutyHud.jobs`, at most three at once, each with a key (G radio, T announcement, V wipers, L lights, B aircon) and 22 to 60 s. Something new comes 38 to 75 s of driving after the last one; the aircon, the glass and the lamps follow the weather, the hour and the number of people. Left undone they cost a small complaint and a line on the sheet, never the trip.
+- Small jobs: `DutyHud.jobs`, at most three at once, each with a key (G radio, T announcement, V wipers, L lights, B aircon) and 22 to 60 s. Something new comes 32 to 62 s of driving after the last one; the aircon, the glass and the lamps follow the weather, the hour and the number of people. Left undone they cost a small complaint and a line on the sheet, never the trip.
+- The terminal: Tab takes it and puts it away, the number keys or a click press its keys, Backspace goes back. `DutyTerm.at` says how it is shown: `cab` (the camera leans over to the real one: driver's view, bus standing) or `pad` (a panel over the speed). It opens on the page the most urgent job is about, and `DutyJob.path` holds the keys for it; the next one has a yellow frame. It puts itself away after 14 s.
+- In a duty the sign outside is the captain's: only the terminal calls `setBlind`, `shift.ts` does not. "Last bus" before the last trip, "Off service" on the way home; forgotten, somebody complains.
+- What comes up on the terminal is part of the same list as the other small jobs (`Happening`), so there is never more than one new thing at a time. A promise to hold at the next stop counts 20 s with the doors open.
+- Kept with a duty that is put away: captain number, signed on or not, sign, tickets sold. Messages are not.
 - `bus.auto` is false in a duty: lamps and wipers do nothing by themselves. `duty.engine` false: no engine sound, and `duty.pedals()` takes the pedals. In the saloon the same pedals walk.
 - What is counted: `totals.work` (done, left undone, by name), `totals.notes`, `totals.extra` ($0.20 for each job done, part of the pay).
 - A fault that was left alone comes back on the first trip: a warning light, and an inspector at the third stop ($10).

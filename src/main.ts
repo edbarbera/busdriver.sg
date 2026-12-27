@@ -2,6 +2,7 @@
 import { inYard } from './world/yard/plan';
 import { createTrack } from './game/track';
 import { dutyRoute, type DutyKind } from './game/duty/api';
+import { tapTerminal } from './game/duty/tap';
 import * as THREE from 'three';
 import { G, createEvents, makeQuality, clamp } from './core/shared';
 import { createInput } from './core/input';
@@ -68,7 +69,7 @@ async function boot() {
   const saved = save.going && (save.going.duty || Date.now() - save.going.t < 43200e3) && world.routes.some((r) => r.id === save.going!.id) ? save.going : (save.going = undefined); // a shift put away half way, not older than 12 hours; a duty has no age, its clock stands while the page is closed
   const back = !!saved && fresh20('back') > 0, direct = !back && (params.has('free') || params.has('route') || params.has('race') || params.has('duty')); // back = this page was just reloaded because the picture was lost
   const at = params.get('at')?.split(',').map(Number), start = saved && !direct && !at ? ([saved.x, saved.z, saved.h] as [number, number, number]) : at ? ([at[0], at[1], at[2] ?? 0] as [number, number, number]) : startAt(params.has('duty') ? dutyRoute({ world }) : world.routes.find((r) => r.id === params.get('route')) ?? r0); await rest();
-  const hud = createHud(ui, world, events, input); hud.setVisible(false); hud.setGround(world.cover); hud.configure({ subtitles: save.settings.subtitles, onSkip: () => g.duty.skip() }); input.configure({ steer: save.settings.steer, invertY: save.settings.invertY });
+  const hud = createHud(ui, world, events, input); hud.setVisible(false); hud.setGround(world.cover); hud.configure({ subtitles: save.settings.subtitles, onSkip: () => g.duty.skip(), onKey: (n) => g.duty.term?.press(n) }); input.configure({ steer: save.settings.steer, invertY: save.settings.invertY });
   let saveT = 0, seed = 20261222;
   const g: Game = {
     scene, camera, renderer, world, events, quality, time: 0, env: sky.env, dt: 0, mode: 'title' as Mode, paused: false, view: 'chase', stream, sky, input, hud, menus, audio: null, voices: null, save, persist() { saveT = 0.5; },
@@ -131,7 +132,7 @@ async function boot() {
     onSettings(s) { g.audio?.setVolumes(s.sound, s.music, s.voice); hud.configure({ subtitles: s.subtitles }); input.configure({ steer: s.steer, invertY: s.invertY }); g.persist(); } });
   events.on('shift:end', ({ route, result }) => { if (g.duty.on) return; /* it goes on with the layover */ save.going = undefined; g.persist(); setMode('results'); const n = world.routes[world.routes.indexOf(route) + 1], next = n ?? r0; menus.results(result, route, () => void begin(next, false), () => void begin(route, false), next, () => void begin(null, false), home); });
   events.on('duty:end', ({ report }) => { save.going = undefined; g.persist(); setMode('results'); menus.report(report, home); });
-  events.on('duty:stage', () => { keepT = 0; }); let keepT = 0; // a day is long, and phones close pages without a word: put away every 20 s and at each stage
+  tapTerminal(g); events.on('duty:stage', () => { keepT = 0; }); let keepT = 0; // a day is long, and phones close pages without a word: put away every 20 s and at each stage
   const leave = () => { putAway(); writeSave(save); }; addEventListener('pagehide', leave); document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); }); // phones close pages in the background without another word
   // Phones also throw the picture away. Much of it was drawn once and cannot be drawn again, so start over and offer the same shift. Twice in a row: leave it, a plain picture is better than a loop.
   canvas.addEventListener('webglcontextlost', () => {
@@ -161,11 +162,11 @@ async function boot() {
     g.dt = dt; g.time += dt; G.uTime.value = g.time; world.tick(dt); flow.update(dt); const driving = g.mode === 'drive';
     if (driving || g.mode === 'walk') {
       if (input.pressed('pause')) { pause(); return; } if (input.pressed('map')) hud.map(!hud.mapOpen); if (input.pressed('camera') && driving) { g.view = g.view === 'chase' ? 'cockpit' : 'chase'; input.setMode('drive', g.view); }
-      if (driving && !bus.hold) { const slow = Math.abs(bus.speed) < 0.38; if (input.pressed('door')) { if (slow) bus.doorsWant = !bus.doorsWant; else if (Math.abs(bus.speed) < 5) doorT = 2.5; } if ((doorT -= dt) > 0 && slow) { doorT = 0; bus.doorsWant = true; } /* pressed a moment too early: they open once she stands */ if (input.pressed('indL')) { bus.indicator = bus.indicator === -1 ? 0 : -1; events.emit('bus:indicator', { side: bus.indicator }); } if (input.pressed('indR')) { bus.indicator = bus.indicator === 1 ? 0 : 1; events.emit('bus:indicator', { side: bus.indicator }); } if (input.pressed('lights')) bus.head = !bus.head; for (const k of ['pa', 'call', 'wiper', 'aircon'] as const) if (input.pressed(k)) g.duty.key(k); }
+      if (driving && !bus.hold) { const slow = Math.abs(bus.speed) < 0.38; if (input.pressed('door')) { if (slow) bus.doorsWant = !bus.doorsWant; else if (Math.abs(bus.speed) < 5) doorT = 2.5; } if ((doorT -= dt) > 0 && slow) { doorT = 0; bus.doorsWant = true; } /* pressed a moment too early: they open once she stands */ if (input.pressed('indL')) { bus.indicator = bus.indicator === -1 ? 0 : -1; events.emit('bus:indicator', { side: bus.indicator }); } if (input.pressed('indR')) { bus.indicator = bus.indicator === 1 ? 0 : 1; events.emit('bus:indicator', { side: bus.indicator }); } if (input.pressed('lights')) bus.head = !bus.head; for (const k of ['pa', 'call', 'wiper', 'aircon'] as const) if (input.pressed(k)) g.duty.key(k); const T = g.duty.term; if (T) { if (input.pressed('term')) T.toggle(); if (input.pressed('back')) T.back(); for (const n of input.digits.splice(0)) T.press(n); } }
       if (input.pressed('horn')) hornT = 0.16; /* the quickest tap still toots */ const horn = driving && (input.held('horn') || (hornT -= dt) > 0); if (horn !== bus.horn) { bus.horn = horn; events.emit('bus:horn', { on: horn }); } if (input.pressed('radio') && g.audio) { const R = g.audio.radio; if (!R.on) R.toggle(); else R.next(); }
       useT -= dt; const n = input.pressed('use') && useT <= 0 ? near() : null; if (n) { if (n !== g.foot.near) useT = 0.7; n.act(); input.spent('use'); } // what takes the place of 'Back to the road' needs a tap of its own
     }
-    if (g.mode === 'title') intro.update(dt); g.duty.pedals(input); if (!intro.rails) bus.update(dt); const f = intro.focus; if (f) { g.px = f.x; g.pz = f.z; } else if (g.view === 'walk') { g.px = g.me.x; g.pz = g.me.z; } else { g.px = bus.x; g.pz = bus.z; }
+    if (g.mode === 'title') intro.update(dt); input.term = !!g.duty.term; g.duty.pedals(input); if (!intro.rails) bus.update(dt); const f = intro.focus; if (f) { g.px = f.x; g.pz = f.z; } else if (g.view === 'walk') { g.px = g.me.x; g.pz = g.me.z; } else { g.px = bus.x; g.pz = bus.z; }
     for (const k of ['duty', 'shift', 'law', 'foot', 'traffic', 'peds', 'pax', 'happen', 'jobs', 'finds', 'coach'] as const) { try { g[k].update(dt, g); } catch (e) { report(k, e); } }
     if (g.duty.on && (keepT -= dt) <= 0) { keepT = 20; putAway(); g.persist(); }
     captain.update(); fleet.update(dt, g); crowd.update(dt, g);

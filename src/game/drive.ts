@@ -20,12 +20,12 @@ export type Driven = Bus & { /** g.time when somebody who walked or cut in front
 const RIM = 3; // metres between the front of the bus and the end of the map
 export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
   const out = { x: 0, z: 0, nx: 0, nz: 0, hit: null as null | string }, v3 = new THREE.Vector3(), loc = { x: 0, z: 0 };
-  let steerIn = 0, pitchV = 0, rollV = 0, heave = 0, heaveV = 0, bodyP = 0, bodyR = 0, accWas = 0, revHold = 0, still = 0, revOk = true, bumpCool = 0, kerbCool = 0, wasL = 0, wasR = 0, shiftT = 0, gearWas = 0, wheelSpin = 0, wiper = 0, blink = 0, aid = 0, wasDark = false, hardWas = 0, slopeP = 0, slopeR = 0, sent = '' as string, airV = 0;
+  let steerIn = 0, pitchV = 0, rollV = 0, heave = 0, heaveV = 0, bodyP = 0, bodyR = 0, accWas = 0, revHold = 0, still = 0, revOk = true, bumpCool = 0, kerbCool = 0, wasL = 0, wasR = 0, shiftT = 0, gearWas = 0, wheelSpin = 0, wiper = 0, blink = 0, aid = 0, taps = 0, doorWas = false, handWas = false, wasDark = false, hardWas = 0, slopeP = 0, slopeR = 0, sent = '' as string, airV = 0;
   const load = (k: BusKind) => { const model = createBusModel(k, q), cab = createCockpit(k, q); model.group.add(cab.group); cab.group.visible = false; model.setLivery(g.save.equip.livery as LiveryId); cab.setOrnament(g.save.equip.ornament as OrnamentId); g.scene.add(model.group); return { model, cab }; };
   const first = load(kind);
   const b: Driven = {
     kind, spec: BUS[kind], model: first.model, cab: first.cab, x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0, speed: 0, slide: 0, yaw: 0, acc: 0, lat: 0, jerk: 0, steer: 0, throttle: 0, brake: 0,
-    doorsWant: false, doorF: 0, doorR: 0, indicator: 0, head: false, kneel: 0, horn: false, hold: false, odo: 0, stuck: 0, rim: Infinity, push: 0, auto: true, wipers: 0, fright: -99,
+    doorsWant: false, doorF: 0, doorR: 0, indicator: 0, head: false, kneel: 0, horn: false, hold: false, odo: 0, stuck: 0, rim: Infinity, push: 0, auto: true, wipers: 0, climb: false, fright: -99,
     toWorld(lx, ly, lz, o) { const s = Math.sin(b.heading), c = Math.cos(b.heading); return o.set(b.x + c * lx + s * lz, b.y + ly, b.z - s * lx + c * lz); },
     toLocal(x, z, o) { const s = Math.sin(b.heading), c = Math.cos(b.heading), dx = x - b.x, dz = z - b.z; o.x = c * dx - s * dz; o.z = s * dx + c * dz; return o; },
     place(x, z, h, y = 0) { b.x = x; b.z = z; b.heading = h; b.y = g.world.groundY(x, z, y); b.speed = b.slide = b.yaw = b.acc = b.lat = 0; b.steer = steerIn = 0; b.doorsWant = false; b.doorF = b.doorR = 0; b.stuck = 0; airV = 0; sync(0); },
@@ -96,13 +96,14 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
     void kmh; sync(dt);
   }
   function sync(dt: number) {
-    const m = b.model, inside = g.view === 'cockpit' && (g.mode === 'drive' || g.mode === 'menu'); m.group.position.set(b.x, b.y, b.z); m.group.rotation.set(-slopeP, b.heading, slopeR, 'YXZ'); m.group.updateMatrixWorld();
+    const m = b.model, inside = b.climb || (g.view === 'cockpit' && (g.mode === 'drive' || g.mode === 'menu')), av0 = Math.abs(b.speed); m.group.position.set(b.x, b.y, b.z); m.group.rotation.set(-slopeP, b.heading, slopeR, 'YXZ'); m.group.updateMatrixWorld();
     const dark = g.env.night > (wasDark ? 0.25 : 0.4) || g.env.rain > (wasDark ? 0.3 : 0.55); if (dark !== wasDark) { wasDark = dark; if (b.auto) b.head = dark; } // the lamps look after themselves; L still overrides
     blink = (blink + dt * 1.5) % 1; const on = blink < 0.55; m.setDoors(b.doorF, b.doorR); m.setSteer(b.steer); m.setRoll(wheelSpin); m.setBody(bodyP, bodyR + b.kneel * -0.035, heave - b.kneel * 0.05); m.setLights({ head: b.head, brake: b.brake > 0.05 || (g.mode !== 'drive' && b.speed < 0.6), indicator: b.indicator, blink: on, reverse: b.speed < -0.1, saloon: g.env.night > 0.3 || g.env.rain > 0.5 });
     const wipe = b.auto ? (g.env.rain > 0.04 ? 0.55 + g.env.rain * 0.7 : 0) : [0, 0.6, 1.15][b.wipers];
     if (wipe) wiper = (wiper + dt * wipe) % 1; else if (wiper > 0) wiper = wiper + dt * 0.8 >= 1 ? 0 : wiper + dt * 0.8; const w01 = 0.5 - 0.5 * Math.cos(wiper * Math.PI * 2); m.setWiper(w01); m.setView(inside ? 'cab' : 'outside'); b.cab.group.visible = inside;
     if (inside) { const r = g.shift.route, kmh = Math.abs(b.speed) * 3.6, gear = b.speed < -0.1 ? 'R' : kmh < 0.5 ? 'N' : 'D' + (1 + gearAt(kmh)), e = g.world.nearestEdge(b.x, b.z, 20, undefined, b.y); b.cab.setWheel(b.steer * 9.5); b.cab.jolt(b.lat, 0, b.acc);
-      b.cab.setState({ speed: kmh, limit: e?.edge.speed ?? 50, rpm: rpm(), gear, airBar: 8.2 - b.brake * 0.6, doorF: b.doorF > 0.05, doorR: b.doorR > 0.05, indicator: b.indicator, blink: on, head: b.head, wiper01: w01, rain: g.env.rain, night: g.env.night, clock: clock(g.env.hour), service: r?.service ?? 'OFF', nextStop: r ? g.world.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]].name : 'Not in service', late: g.shift.late, pax: g.pax.aboard, bell: g.pax.wantOff > 0, horn: b.horn }); b.cab.update(dt, g.time); }
+      b.cab.setState({ speed: kmh, limit: e?.edge.speed ?? 50, rpm: rpm(), gear, airBar: 8.2 - b.brake * 0.6, doorF: b.doorF > 0.05, doorR: b.doorR > 0.05, indicator: b.indicator, blink: on, head: b.head, wiper01: w01, rain: g.env.rain, night: g.env.night, clock: clock(g.env.hour), service: r?.service ?? 'OFF', nextStop: r ? g.world.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]].name : 'Not in service', late: g.shift.late, pax: g.pax.aboard, bell: g.pax.wantOff > 0, horn: b.horn, term: g.duty?.term });
+      const T = g.duty?.term, seated = !b.climb, hand = g.input.handbrake && av0 < 0.5; b.cab.seat(seated); if (T && T.taps !== taps) { taps = T.taps; b.cab.touch(T.last); } if (b.doorsWant !== doorWas) b.cab.touch('door'); if (hand && !handWas) b.cab.touch('brake'); doorWas = b.doorsWant; handWas = hand; b.cab.update(dt, g.time); }
   }
   const clock = (h: number) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
   const rpm = () => { const k = Math.abs(b.speed) * 3.6, gear = gearAt(k), t = (k - GEARS[gear]) / (GEARS[gear + 1] - GEARS[gear]); return clamp(0.12 + (gear ? 0.25 + 0.45 * t : 0.5 * t) * (0.6 + 0.4 * b.throttle) + b.throttle * 0.12, 0.1, 1); };
