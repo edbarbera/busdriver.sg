@@ -71,7 +71,11 @@ export function createMind(S: Sim): Mind {
   };
 
   // ---- junctions
-  const rank = (c: Auto, k: Seg) => { if (c.police && c.h.siren) return 200; const f = k.from!, a = Math.abs(k.turn), t = a < 0.5 ? 4 : k.turn > 0 ? 3 : 0; return (f.stop >= 0 ? 60 : nodes[k.node].signal ? 40 : 40 - Math.min(5, f.edge.cls) * 4) + t + clamp((c.yieldT - 9) * 2, 0, 45); };
+  /** The gap between the two halves of a road, too short for this car: whoever stops there has his tail in one crossing and his nose in the other, and two of them lock each other in. So the curves before and after it are one turn: all of it, or wait in front. */
+  const gapped = (c: Auto, s: Seg | undefined) => !!s && s.lane && s.inner && s.stop < 0 && s.len < c.hl * 2 + 2.5;
+  /** Place in the plan of the last curve that has to be taken in one go with the curve at i: only when one of them turns. */
+  const lastOf = (c: Auto, i: number) => { let k = i, turns = Math.abs(c.plan[i].turn) > 0.5; while (k + 2 < c.plan.length && gapped(c, c.plan[k + 1])) { k += 2; if (Math.abs(c.plan[k].turn) > 0.5) turns = true; } return turns ? k : i; /* who goes straight over a wide crossing locks nobody in */ };
+  const rank = (c: Auto, k: Seg) => { if (c.police && c.h.siren) return 200; let i = c.plan.indexOf(k); while (i > 1 && gapped(c, c.plan[i - 1])) i -= 2; if (i >= 0 && c.plan[i] !== k && lastOf(c, i) > i) { if (c.at >= i) return 95; /* he is in the gap already: let him out first */ k = c.plan[i]; } const f = k.from!, a = Math.abs(k.turn), t = a < 0.5 ? 4 : k.turn > 0 ? 3 : 0; return (f.stop >= 0 ? 60 : nodes[k.node].signal ? 40 : 40 - Math.min(5, f.edge.cls) * 4) + t + clamp((c.yieldT - 9) * 2, 0, 45); };
   let mergeA = 0, mergeO: Auto | null = null, mergeG = 0;
   /** Whose turn is it at the curve k, which starts d metres ahead of the nose? Returns the one to wait for. */
   const judge = (c: Auto, k: Seg, d: number, v0: number): Auto | null => {
@@ -123,7 +127,8 @@ export function createMind(S: Sim): Mind {
 
   // ---- one look around
   function think(c: Auto, dt: number) {
-    const v = c.speed, w = c.hw + (c.bike ? 0.12 : 0.2), H = clamp((v * v) / 3.4 + v * 1.4 + 12, 16, 72), n = NQ, step = H / (NQ - 1), here = c.plan[c.at], siren = c.police && c.h.siren; extend(c, H + 25);
+    const v = c.speed, w = c.hw + (c.bike ? 0.12 : 0.2), here = c.plan[c.at], siren = c.police && c.h.siren; let H = clamp((v * v) / 3.4 + v * 1.4 + 12, 16, 72); extend(c, H + 25); const next = c.at + (here.lane ? 1 : 0); if (H < 36 && next < c.plan.length && lastOf(c, next) > next) H = 36; // is there room behind the gap?
+    const n = NQ, step = H / (NQ - 1);
     let v0 = here.limit * c.pace; if (siren) v0 = Math.max(20, v0 * 1.35); else for (const p of S.sirens) { const dx = p.x - c.x, dz = p.z - c.z, f = dx * c.sn + dz * c.cs; if (f < 0 && f > -45 && Math.abs(dx * c.cs - dz * c.sn) < 5) { v0 *= 0.55; if (!c.dodge) c.latT = 0.55; c.filter = 1; } }
     if (c.dodge || c.filter > 0 && c.bike) v0 = Math.min(v0, siren ? 11 : 6.5);
     look(c, c.latT, n, step, w, 3 + v * 0.8);
@@ -159,12 +164,14 @@ export function createMind(S: Sim): Mind {
         if (Math.abs(s.turn) > 0.5 && !sharp && d > -c.nose) { sharp = s; sharpD = d; }
         if (d < sight && !siren && c.force <= 0) {
           let zone = Infinity, cross = false; for (const f of s.conf.values()) { if (f.merge && Math.abs(s.turn) < 0.6) continue; if (d + f.a1 < 0) continue; if (!f.merge) cross = true; if (d + f.a0 > -0.4) zone = Math.min(zone, f.a0); }
-          const own = c.sure.includes(s), who = judge(c, s, d, v0), from = s.from!, at = d + Math.min(zone, s.len) - 0.4, x = from.stop >= 0 && d - from.len + from.stop > -0.5 && Math.abs(from.len - from.stop) < 30 ? Math.min(at, d - from.len + from.stop - 0.5) : at;
+          const end = lastOf(c, i); if (d > 0.5 && v < 0.3 && (gap < d || held < d) && c.sure.includes(s)) c.sure.length = 0; // his turn, but he stands behind somebody or at a red light: others may go
+          const own = c.sure.includes(s); let who = judge(c, s, d, v0); if (!own) for (let k = i, e = d; k < end && !who; k += 2) { e += c.plan[k].len + c.plan[k + 1].len; who = judge(c, c.plan[k + 2], e, v0); } if (end > i && d > -0.5) zone = 0;
+          const from = s.from!, at = d + Math.min(zone, s.len) - 0.4, x = from.stop >= 0 && d - from.len + from.stop > -0.5 && Math.abs(from.len - from.stop) < 30 ? Math.min(at, d - from.len + from.stop - 0.5) : at;
           if (!own) {
             if (who) stopAt(x, 'yield', who); else if ((cross || nodes[s.node].signal) && busCrosses(s, d, v, Math.min(v0, 12))) stopAt(x, 'bus', S.bus);
             else { // do not stand in the box: go only when there is space behind it
               let need = d + s.len, k = i + 1; while (k < c.plan.length && (!c.plan[k].lane || c.plan[k].inner)) need += c.plan[k++].len; need += c.hl * 2 + 1.2;
-              if ((cross || from.stop >= 0) && gapV < 2 && gap < need && gap > d - 1 && (!from.inner || from.len > c.hl * 2 + 2)) stopAt(x, 'room', front); else if (d < (v * v) / 4.8 + 2 && !(held < d)) c.sure.push(s);
+              if ((cross || from.stop >= 0) && gapV < 2 && gap < need && gap > d - 1 && (!from.inner || from.len > c.hl * 2 + 2)) stopAt(x, 'room', front); else if (d < (v * v) / 4.8 + 2 && !(held < d) && !(gapV < 0.3 && gap < d)) for (let k = i; k <= end; k += 2) if (!c.sure.includes(c.plan[k])) c.sure.push(c.plan[k]);
             }
           }
         }
@@ -242,8 +249,9 @@ export function createMind(S: Sim): Mind {
     }
     let o: Auto = c, loop = false; for (let i = 0; i < 16; i++) { if (o.why === 'light' || o.why === 'halt' || o.why === 'person' || o.why === 'me' || (o !== c && Math.abs(o.speed) > 0.6)) return; if (o.why === 'bus' && S.busStill < 5) return; const t: Thing | null = o.blk; if (!t || t.who !== 'car') break; o = t as Auto; if (o.doing !== 'drive') break; if (o === c) { loop = true; break; } }
     if (!loop && o !== c && o.doing === 'drive' && o.why !== '' && c.still < 25) return; // the one at the head sorts it out
-    c.force = 3.5; if (c.still < 9) return;
-    const t = c.blk; if (t && c.gap > 1.2 && c.gap < 12) { look(c, c.latT, NQ, 1, c.hw + 0.2, 3); hitQ = 0; if (scan(c, t, NQ, c.hw + 0.2) < Infinity && around(c, t, c.gap, hitQ)) return; }
+    let shut = false; for (let i = c.at, d = -c.s - c.nose; i < c.plan.length && d < 9; d += c.plan[i++].len) if (!c.plan[i].lane && d > -c.nose && lastOf(c, i) > i && !c.sure.includes(c.plan[i])) shut = true; // pushing into the gap would only lock it for good
+    if (!shut) c.force = 3.5; if (c.still < 9) return;
+    const t = c.blk; if (t && c.gap > 1.2 && c.gap < 12 && !(c.dodge === t && c.still > 14) /* tried that and still here: back off instead */) { look(c, c.latT, NQ, 1, c.hw + 0.2, 3); hitQ = 0; if (scan(c, t, NQ, c.hw + 0.2) < Infinity && around(c, t, c.gap, hitQ)) return; }
     // nose to nose with the bus: back out, a bit more each time, and stay there until it has gone through
     if (t === S.bus && c.gap < 12 && !S.busServing && c.sn * t.sn + c.cs * t.cs < 0.35) { if (c.room > 0 || c.back > 0) return; c.tries = (c.tries % 4) + 1; const k = 1.4 + 1.3 * c.tries; backUp(c, k); c.room = k + 11; return; }
     if (c.back <= 0 && c.still > 11) { backUp(c, 1.6 + S.rnd() * 1.6); const i = c.plan.findIndex((k, j) => j > c.at && !k.lane); if (c.plan[c.at].lane && i > 0 && S.rnd() < 0.5) { cut(c, i); extend(c, 40); } }
