@@ -62,6 +62,11 @@ export function createStream(q: Quality, r: THREE.WebGLRenderer, world: CityWorl
   const along = (p: PropItem, half: number, r0: number, n: number, out: number[], kind: number) => { const c = Math.cos(p.h), s = Math.sin(p.h); for (let i = 0; i < n; i++) { const u = n === 1 ? 0 : -half + (2 * half * i) / (n - 1); out.push(p.x + c * u, p.z - s * u, r0, kind); } };
   function addProps(key: string, all: Record<string, PropItem[]>) {
     const posts: number[] = [], soft: SoftProp[] = [];
+    if (world.gone.size) for (const k in all) if (props.soft.has(k as PropKind)) all[k] = all[k].filter((p) => !world.gone.has(Math.round(p.x * 100) + '_' + Math.round(p.z * 100)));
+    for (const s of world.made) if (key === Math.floor((s.x - minX) / CH) + '_' + Math.floor((s.z - minZ) / CH)) { // the same furniture as build2.py gives a stop
+      const tx = Math.sin(s.heading), tz = Math.cos(s.heading), h = Math.atan2(-tz, tx), put = (k: PropKind, on: number, left: number, more = {}) => (all[k] ??= []).push({ x: s.x + tx * on + tz * left, y: 0.15, z: s.z + tz * on - tx * left, h, ...more });
+      put('shelter', 0, 0.6, { seed: s.id }); put('stop_pole', 6.4, -1.2, { text: `${s.name}|${s.code}|${s.services.join(',')}`, seed: s.id }); put('bin', -6.6, 0.3); for (const u of [-3.2, -1.6, 0, 1.6, 3.2]) put('bollard', u, -1.45);
+    }
     for (const [k, items] of Object.entries(all) as [PropKind, PropItem[]][]) {
       for (const p of items) { const e = world.nearestEdge(p.x, p.z, 1); void e; if (k === 'erp') { p.y = p.sy ?? 0; p.sy = undefined; } else if (k === 'bridge_span' || k === 'bridge_stairs') p.y = 0; }
       const refs = props.setChunk(key, k, items), rad = props.radius[k] ?? 0; if (!rad) continue;

@@ -17,6 +17,8 @@ export interface CityWorld extends World {
   setChunk(key: string, c: { ox: number; oz: number; n: number; res: number; grid: Uint8Array; solids: Float32Array; posts: Float32Array } | null): void;
   /** Extra round obstacles placed at run time (lamp posts, shelters). */
   addPosts(key: string, posts: Float32Array): void;
+  /** A service that leaves the map for a moment (121 turns a corner out there): is this on that stretch, or near its gate? Road, and no end of the map for the bus. */ beyond(x: number, z: number): boolean;
+  /** Added by tools/world/route.mjs after blocks.bin was built: small things in the way of a later service (keys: x_z in cm), and stops that have no shelter there yet. */ gone: Set<string>; made: BusStop[];
   clock: number;
   /** Seconds each junction's lights run ahead of the clock: flow.ts lets them hurry for a bus that has waited long enough. */ shift: Float32Array;
   /** Parks and water of the whole city for the maps: 0 land, 1 green, 2 water. */
@@ -85,11 +87,13 @@ export function createWorld(c: any): CityWorld {
   const addSeg = (a: Float32Array, add: boolean) => { for (let i = 0; i < a.length; i += 6) { const n = Math.max(1, Math.ceil(Math.hypot(a[i + 2] - a[i], a[i + 3] - a[i + 1]) / (SCELL * 0.5))); let last = -1; for (let q = 0; q <= n; q++) { const k = sk(a[i] + (a[i + 2] - a[i]) * q / n, a[i + 1] + (a[i + 3] - a[i + 1]) * q / n); if (k === last) continue; last = k; const l = sgrid.get(k); if (add) { if (l) l.push({ c: a, i }); else sgrid.set(k, [{ c: a, i }]); } else if (l) { const f = l.filter((s) => s.c !== a); if (f.length) sgrid.set(k, f); else sgrid.delete(k); } } } };
   const addPost = (a: Float32Array, add: boolean) => { for (let i = 0; i < a.length; i += 4) { const k = sk(a[i], a[i + 1]), l = pgrid.get(k); if (add) { if (l) l.push({ c: a, i }); else pgrid.set(k, [{ c: a, i }]); } else if (l) { const f = l.filter((s) => s.c !== a); if (f.length) pgrid.set(k, f); else pgrid.delete(k); } } };
   const chunkAt = (x: number, z: number) => chunks.get(Math.floor((x - minX) / CH) + '_' + Math.floor((z - minZ) / CH));
-  const rawSurf = (x: number, z: number): number => { const h = chunkAt(x, z); if (h) { const i = Math.min(h.n - 1, Math.max(0, Math.floor((x - h.ox) / h.res))), j = Math.min(h.n - 1, Math.max(0, Math.floor((z - h.oz) / h.res))); return h.grid[j * h.n + i]; } const e = w.nearestEdge(x, z, 30); return e && e.dist < e.edge.width / 2 ? 1 : 0; };
+  const over = routes.flatMap((r) => { const o: number[] = []; for (let i = 0; i < r.path.length; i += 3) { const x = r.path[i], z = r.path[i + 2]; if (x < minX + 24 || x > maxX - 24 || z < minZ + 24 || z > maxZ - 24) o.push(x, z); } return o; });
+  const beyond = (x: number, z: number) => { if (x > minX + 24 && x < maxX - 24 && z > minZ + 24 && z < maxZ - 24) return false; for (let i = 0; i < over.length; i += 2) if ((over[i] - x) ** 2 + (over[i + 1] - z) ** 2 < 81) return true; return false; };
+  const rawSurf = (x: number, z: number): number => { const h = chunkAt(x, z); if (h) { const i = Math.min(h.n - 1, Math.max(0, Math.floor((x - h.ox) / h.res))), j = Math.min(h.n - 1, Math.max(0, Math.floor((z - h.oz) / h.res))); return h.grid[j * h.n + i]; } if (beyond(x, z)) return 1; const e = w.nearestEdge(x, z, 30); return e && e.dist < e.edge.width / 2 ? 1 : 0; };
 
   const w: CityWorld = {
     bounds: { minX, maxX, minZ, maxZ }, chunkSize: CH, nodes, edges, stops, routes, rings, links, places, spots, juncs, raised, clock: 0, shift: new Float32Array(juncs.length), cover: { x0: minX, z0: minZ, step: 10, w: cv.w, h: cv.h, data },
-    tick(dt) { w.clock += dt; },
+    tick(dt) { w.clock += dt; }, beyond, gone: new Set(c.routes.flatMap((r: any) => (r.gone ?? []).flatMap((v: number, i: number, a: number[]) => (i % 2 ? [] : [v + '_' + a[i + 1]])))), made: c.routes.flatMap((r: any) => (r.made ?? []).map((i: number) => stops[i])),
     groundY(x, z, refY = 0) { const d = refY > 0.2 || rgrid.size ? deckY(x, z, refY) : -1e9; if (d > 0.05) return d; return SURF_Y[rawSurf(x, z)]; },
     roofY,
     surface(x, z, refY = 0) { if (deckY(x, z, refY) > 0.05) return 'road'; return SURF[rawSurf(x, z)]; },
