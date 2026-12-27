@@ -21,7 +21,7 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
   const first = load(kind);
   const b: Driven = {
     kind, spec: BUS[kind], model: first.model, cab: first.cab, x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0, speed: 0, slide: 0, yaw: 0, acc: 0, lat: 0, jerk: 0, steer: 0, throttle: 0, brake: 0,
-    doorsWant: false, doorF: 0, doorR: 0, indicator: 0, head: false, kneel: 0, horn: false, hold: false, odo: 0, stuck: 0, rim: Infinity, push: 0,
+    doorsWant: false, doorF: 0, doorR: 0, indicator: 0, head: false, kneel: 0, horn: false, hold: false, odo: 0, stuck: 0, rim: Infinity, push: 0, auto: true, wipers: 0,
     toWorld(lx, ly, lz, o) { const s = Math.sin(b.heading), c = Math.cos(b.heading); return o.set(b.x + c * lx + s * lz, b.y + ly, b.z - s * lx + c * lz); },
     toLocal(x, z, o) { const s = Math.sin(b.heading), c = Math.cos(b.heading), dx = x - b.x, dz = z - b.z; o.x = c * dx - s * dz; o.z = s * dx + c * dz; return o; },
     place(x, z, h, y = 0) { b.x = x; b.z = z; b.heading = h; b.y = g.world.groundY(x, z, y); b.speed = b.slide = b.yaw = b.acc = b.lat = 0; b.steer = steerIn = 0; b.doorsWant = false; b.doorF = b.doorR = 0; b.stuck = 0; airV = 0; sync(0); },
@@ -83,9 +83,10 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
   }
   function sync(dt: number) {
     const m = b.model, inside = g.view === 'cockpit' && (g.mode === 'drive' || g.mode === 'menu'); m.group.position.set(b.x, b.y, b.z); m.group.rotation.set(-slopeP, b.heading, slopeR, 'YXZ'); m.group.updateMatrixWorld();
-    const dark = g.env.night > (wasDark ? 0.25 : 0.4) || g.env.rain > (wasDark ? 0.3 : 0.55); if (dark !== wasDark) { wasDark = dark; b.head = dark; } // the lamps look after themselves; L still overrides
+    const dark = g.env.night > (wasDark ? 0.25 : 0.4) || g.env.rain > (wasDark ? 0.3 : 0.55); if (dark !== wasDark) { wasDark = dark; if (b.auto) b.head = dark; } // the lamps look after themselves; L still overrides
     blink = (blink + dt * 1.5) % 1; const on = blink < 0.55; m.setDoors(b.doorF, b.doorR); m.setSteer(b.steer); m.setRoll(wheelSpin); m.setBody(bodyP, bodyR + b.kneel * -0.035, heave - b.kneel * 0.05); m.setLights({ head: b.head, brake: b.brake > 0.05 || (g.mode !== 'drive' && b.speed < 0.6), indicator: b.indicator, blink: on, reverse: b.speed < -0.1, saloon: g.env.night > 0.3 || g.env.rain > 0.5 });
-    if (g.env.rain > 0.04) wiper = (wiper + dt * (0.55 + g.env.rain * 0.7)) % 1; else if (wiper > 0) wiper = wiper + dt * 0.8 >= 1 ? 0 : wiper + dt * 0.8; const w01 = 0.5 - 0.5 * Math.cos(wiper * Math.PI * 2); m.setWiper(w01); m.setView(inside ? 'cab' : 'outside'); b.cab.group.visible = inside;
+    const wipe = b.auto ? (g.env.rain > 0.04 ? 0.55 + g.env.rain * 0.7 : 0) : [0, 0.6, 1.15][b.wipers];
+    if (wipe) wiper = (wiper + dt * wipe) % 1; else if (wiper > 0) wiper = wiper + dt * 0.8 >= 1 ? 0 : wiper + dt * 0.8; const w01 = 0.5 - 0.5 * Math.cos(wiper * Math.PI * 2); m.setWiper(w01); m.setView(inside ? 'cab' : 'outside'); b.cab.group.visible = inside;
     if (inside) { const r = g.shift.route, kmh = Math.abs(b.speed) * 3.6, gear = b.speed < -0.1 ? 'R' : kmh < 0.5 ? 'N' : 'D' + (1 + gearAt(kmh)), e = g.world.nearestEdge(b.x, b.z, 20, undefined, b.y); b.cab.setWheel(b.steer * 9.5); b.cab.jolt(b.lat, 0, b.acc);
       b.cab.setState({ speed: kmh, limit: e?.edge.speed ?? 50, rpm: rpm(), gear, airBar: 8.2 - b.brake * 0.6, doorF: b.doorF > 0.05, doorR: b.doorR > 0.05, indicator: b.indicator, blink: on, head: b.head, wiper01: w01, rain: g.env.rain, night: g.env.night, clock: clock(g.env.hour), service: r?.service ?? 'OFF', nextStop: r ? g.world.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]].name : 'Not in service', late: g.shift.late, pax: g.pax.aboard, bell: g.pax.wantOff > 0, horn: b.horn }); b.cab.update(dt, g.time); }
   }

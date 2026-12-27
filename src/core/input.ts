@@ -8,7 +8,7 @@ import { createTouch, type TouchState } from '../ui/touch';
 import { clamp, damp } from './shared';
 import type { Mode, SaveData } from './types';
 
-export type Action = 'door' | 'horn' | 'use' | 'camera' | 'indL' | 'indR' | 'lights' | 'radio' | 'map' | 'pause' | 'kneel' | 'jump' | 'photo' | 'back' | 'ok';
+export type Action = 'door' | 'horn' | 'use' | 'camera' | 'indL' | 'indR' | 'lights' | 'radio' | 'map' | 'pause' | 'kneel' | 'jump' | 'photo' | 'back' | 'ok' | 'pa' | 'call' | 'wiper' | 'aircon';
 export type Nav = 'up' | 'down' | 'left' | 'right';
 export type Device = 'keys' | 'touch' | 'pad';
 export interface Input {
@@ -31,7 +31,7 @@ export interface Input {
   rumble(strength: number, ms: number): void;
 }
 
-const KEYS: Record<string, Action> = { KeyF: 'door', Enter: 'door', KeyH: 'horn', KeyE: 'use', KeyC: 'camera', KeyZ: 'indL', KeyX: 'indR', KeyL: 'lights', KeyQ: 'radio', KeyR: 'radio', KeyM: 'map', Escape: 'pause', KeyK: 'kneel', KeyP: 'photo', Backspace: 'back' };
+const KEYS: Record<string, Action> = { KeyF: 'door', Enter: 'door', KeyH: 'horn', KeyE: 'use', KeyC: 'camera', KeyZ: 'indL', KeyX: 'indR', KeyL: 'lights', KeyQ: 'radio', KeyR: 'radio', KeyM: 'map', Escape: 'pause', KeyK: 'kneel', KeyP: 'photo', KeyT: 'pa', KeyG: 'call', KeyV: 'wiper', KeyB: 'aircon', Backspace: 'back' };
 const NAV: Record<string, Nav> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 const PAD: Record<number, Action> = { 0: 'door', 2: 'use', 3: 'camera', 4: 'indL', 5: 'indR', 8: 'map', 9: 'pause', 10: 'horn', 11: 'photo', 12: 'lights', 13: 'kneel', 14: 'radio', 15: 'radio' };
 const PADWALK: Record<number, Action> = { 0: 'jump', 2: 'use', 3: 'camera', 8: 'map', 9: 'pause', 11: 'photo' };
