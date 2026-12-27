@@ -199,7 +199,7 @@ export function createShift(g: Game): Shift {
       if (beam) { if (away < 32 || shown) beam.hide(); else beam.show(); } // from far a pillar of light; close up the box itself says enough
       if (near !== i && left < 60 && away < 70) { near = i; if (!lost && !g.duty.on) objective({ text: 'Park inside the bus stop box', x: g.objective?.x, z: g.objective?.z }); g.events.emit('stop:near', { stop: s, dist: Math.max(0, left) }); } // the strip already has the name
       if (g.duty.on && !lost && left < 140 && left > -8 && away < 160) objective({ text: empty ? 'Nobody waiting, no bell. Drive on' : i === count() - 1 ? 'Last stop. Park inside the box' : g.pax.waiting(s) ? 'People waiting. Park inside the box' : 'The bell has rung. Park inside the box', x: s.bx, z: s.bz }); // one line that says it all: the board of a duty has room for no more
-      if (b.doorsWant && v < 0.6 && b.doorF > 0.02) { let k = i; while (k < Math.min(count(), i + 3) && !inReach(stopAt(k))) k++; if (k < Math.min(count(), i + 3)) { openAt(k); return; } if (b.doorF > 0.9) doorsAway(); }
+      if (b.doorsWant && v < 0.6 && b.doorF > 0.02) { let k = i; while (k < Math.min(count(), i + 3) && !(inReach(stopAt(k)) && (k === i || S[k] - self.along < 200 /* a loop may pass its last stop once before the end */))) k++; if (k < Math.min(count(), i + 3)) { openAt(k); return; } if (b.doorF > 0.9) doorsAway(); }
       if ((empty ? left < -12 && away > 10 : left < -30 && away > 28) && self.off < 30) { leaveOut(i, true); goOn(i + 1); }
     },
   };

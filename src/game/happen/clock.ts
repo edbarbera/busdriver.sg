@@ -7,7 +7,7 @@ type What = 'clear' | 'cloudy' | 'drizzle' | 'storm';
 type Phase = 'fair' | 'build' | 'pour' | 'ease' | 'after';
 /** When a shift begins, where it is not simply "whatever time it is". */
 /** When a shift of this service begins. */
-export const START: Record<string, number> = { '106': 8 + 20 / 60, '67': 18 + 40 / 60, '133': 20.5, '170': 17 + 50 / 60, '147': 10.6, '36': 13.4, '16': 7.3, '100': 11.8 };
+export const START: Record<string, number> = { '106': 8 + 20 / 60, '67': 18 + 40 / 60, '133': 20.5, '170': 17 + 50 / 60, '147': 10.6, '36': 13.4, '16': 7.3, '100': 11.8, '121': 6.9 };
 export const PACE = 1 / 120; // game hours per real second
 /** In a duty an hour is an hour, so the weather takes its time as well: this much longer between two rains, and until one is over. */ const DRY = 4, WET = 2.5;
 

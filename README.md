@@ -1,6 +1,6 @@
 # Next Stop, Lah!
 
-Drive a bus through central Singapore in the browser. Eight real routes, about 6 x 6 km of real streets, passengers who tap in, sit down, press the bell and complain. Get off the bus, walk around, order a kopi, find the cats.
+Drive a bus through central Singapore in the browser. Nine real routes, about 6 x 6 km of real streets, passengers who tap in, sit down, press the bell and complain. Get off the bus, walk around, order a kopi, find the cats.
 
 Works on desktop (keyboard, mouse or gamepad) and on phones (touch, both orientations).
 
@@ -22,7 +22,7 @@ npm run preview    # http://localhost:5181, serves dist/
 | Camera, radio, map, photo | C, Q, M, P | camera; the rest under "..." |
 | Sprint, jump (on foot) | Shift, Space | running man, arrow |
 
-The title screen tours the city: every service has its own short film (`src/game/films.ts`), and picking a number plays that one. All eight services can be driven from the start: pick a number on the title screen, or **Change route** in the pause menu. Stars are kept per service.
+The title screen tours the city: every service has its own short film (`src/game/films.ts`), and picking a number plays that one. All nine services can be driven from the start: pick a number on the title screen, or **Change route** in the pause menu. Stars are kept per service.
 
 **Free roam** has no timetable, but Auntie Mei calls with paid jobs: charters, a lost ah ma, a race against Uncle Seng, city tours, hot soup to deliver. She offers two at a time: press 1 or 2, or tap one; say nothing and she picks for you (`src/game/jobs/`). Uncle Seng remembers the score, and the further you are ahead, the more he bets and the harder he drives. He changes lane in front of you, and when he is far behind he knows a short cut. The way along the roads is drawn on both maps, and the arrow follows it; following it takes the job. The line avoids corners a bus can hardly take.
 
@@ -47,9 +47,15 @@ The full list is in Settings. The game teaches itself: Auntie Mei at control tel
 | `src/actors/` | the bus, its cab, cars, people |
 | `src/audio/` | engine, street sound, radio, voices, all made in code except the voice clips |
 | `src/ui/` | HUD, menus, map, touch controls |
-| `tools/world/` | builds `public/world/*.bin` from OpenStreetMap |
+| `tools/world/` | builds `public/world/*.bin` from OpenStreetMap; `route.mjs` adds one service to the finished map |
 | `tools/voices/` | speaks the lines, see `docs/VOICES.md` |
 | `docs/` | notes the builders worked from |
+
+## Adding or changing a service
+```
+node tools/world/route.mjs 121      # lays service 121 on the roads in public/world/city.bin, a few seconds; the same command again gives the same bytes
+```
+Services are in `LINES` at the top of the script: number, name, colour and the stop codes in order. A stop that the city does not have goes into `NEW_STOPS` with its place. The script finds the way, drives a bus along it and moves the line until the wheels stay on the road, then prints what is still touched. Everything else in `city.bin` keeps its text. OpenStreetMap is not needed, and `blocks.bin` does not change. A new service also wants a start time (`src/game/happen/clock.ts`) and a title film (`src/game/films.ts`). Then drive it: `node tools/routes.mjs 121`.
 
 ## Testers
 Built the way the maker of BikeNYC describes in [this thread](https://x.com/anmoltukrel/status/2135147978532737435): tiny jobs for each helper (one only the trees, one only the voices), testers that play the game themselves and look for places to get stuck, and small teams on one goal.
@@ -57,6 +63,7 @@ Built the way the maker of BikeNYC describes in [this thread](https://x.com/anmo
 Development builds have robots in the page: `robot.start('106')` drives a route through the normal pedals and wheel, `robot.sim(60)` runs a minute of game in a moment.
 ```
 node tools/routes.mjs 106 147 36 67 133 16 100 170      # drives whole routes: bumps, stuck places, waits over 12 s, how well it stopped
+node tools/routes.mjs 121:0-21 121:21-42                # a long route in parts, from stop to stop, counted from 0
 node tools/pacing.mjs 106                               # drives in real time and lists every stretch where nothing happens, and lines heard twice
 node tools/soak.mjs jams.jsonl                          # cruises around town for hours and writes down who waits for whom when the bus stands still
 node tools/reach.mjs                                    # no browser: is every bus stop joined to the rest of the city for somebody on foot (about 2 minutes)
