@@ -1,6 +1,7 @@
 // What a duty is measured by, collected from the events of the street and of shift.ts. No judgement here: the report does that.
 import { stopName } from '../../ui/dom';
 import type { Game } from '../api';
+import { SUMMONS } from '../law';
 import { TOLERANCE, blankTotals, type DutyTotals } from './api';
 
 export interface Count { t: DutyTotals; reset(from?: DutyTotals): void; step(dt: number): void; /** The totals to go on with later. next = the stop where the running trip will go on, null when no trip runs. */ kept(next: number | null): DutyTotals }
@@ -22,7 +23,9 @@ export function createCount(g: Game, on: () => boolean, driving: () => boolean):
   // nobody departs from the last stop: how late the trip came in is kept with the trip
   E.on('stop:depart', ({ late }) => { if (!driving()) return; self.t.served++; if (last()) return; self.t.departures++; if (inTime(late)) self.t.onTime++; });
   E.on('stop:passed', () => { if (driving()) self.t.passed++; }); E.on('stop:missed', ({ stop }) => { if (driving()) self.t.missed.push(stopName(stop.name)); });
-  E.on('offence', ({ kind, fine }) => { if (!on()) return; more(self.t.offences, kind); self.t.fines = Math.round((self.t.fines + fine) * 100) / 100; });
+  const fined = (n: number) => { self.t.fines = Math.round((self.t.fines + n) * 100) / 100; };
+  E.on('offence', ({ kind, fine }) => { if (!on()) return; more(self.t.offences, kind); fined(fine); });
+  E.on('money', ({ delta, why }) => { if (!on() || delta >= 0 || !why.startsWith(SUMMONS)) return; more(self.t.offences, SUMMONS); fined(-delta); }); // the officer's ticket is no 'offence' event
   E.on('complaint', ({ delta, why }) => { if (on() && delta > 0) more(self.t.complaints, why); });
   E.on('pax:board', ({ count }) => { if (driving()) self.t.pax += count; });
   E.on('bus:bump', ({ what }) => { if (on() && what !== 'kerb' && what !== 'person' /* that is an offence, or the captain fell over */) self.t.bumps++; });
