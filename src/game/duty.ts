@@ -26,7 +26,7 @@ export function createDuty(g: Game): Duty {
   const yard: Yard = createYard(g), blankHud: DutyHud = { stage: 'signon', clock: 0, line: '', due: null, trip: 0, trips: 0, skip: null, jobs: [] }, hud: DutyHud = { ...blankHud }, use = { key: 'E', text: '', act() {} };
   let on = false, busy = false /* being put somewhere: black screen, the clock stands */, run = 0 /* start() that was overtaken by another one stops here */, stage: DutyStage | null = null, plan: DutyPlan | null = null, trip = 0, clock = 0, signedOn = 0, kind: DutyKind = 'short', pace = PACE; const loops = new Map<string, Loop>();
   let leg = 0, over = false /* everybody is off */, tidy = 0 /* seconds until the finished trip is cleared away */, away = 0 /* metres driven since the stage began */, odo = 0, ate = false, prompt: Duty['prompt'] = null, dest: Spot | null = null, lit = '', mine: Objective | null = null;
-  let asked = '' /* the check on the terminal that it has been opened for */, push = 0 /* pedals, while they are legs */, wait = 0 /* seconds until the next step of the same stage */, held = 0, saw = true /* the saloon was looked through since the last trip */, wiped = false, drank = false, found: string[] = [] /* lost property not handed in yet */, spot: P2 | null = null, sat = false /* in the driver's seat for the six things in the cab, whatever the camera was before */;
+  let push = 0 /* pedals, while they are legs */, wait = 0 /* seconds until the next step of the same stage */, held = 0, saw = true /* the saloon was looked through since the last trip */, wiped = false, drank = false, found: string[] = [] /* lost property not handed in yet */, spot: P2 | null = null, sat = false /* in the driver's seat for the six things in the cab, whatever the camera was before */;
   const count = createCount(g, () => on, () => on && stage === 'trip'), note = (l: string) => count.t.notes.push(l), done = (name: string, ok = true) => count.work(name, ok), check = createCheck(g, { work: () => done('Checks before leaving'), fixed(_, name) { clock += 180; note(`${name}: found and fixed before leaving`); g.audio?.play('tyre_kick'); g.hud.toast('Workshop has fixed it', 'Three minutes, and a story about their son', 'good'); }, left(_, name) { note(`${name}: found, and left like that`); } });
   const tasks = createTasks(g, () => count, () => on), saloon = createSaloon(g, {
     found(what) { found.push(what); done('Lost property'); g.hud.toast(what.replace(/^./, (c) => c.toUpperCase()), 'Hand it in at the desk later', 'good'); if (tasks.lost === what) { tasks.lost = null; tell(`You found the ${what}? Wah. They will cry. Again.`); } }, swept() { done('Saloon swept'); }, woken() { done('Sleeping passengers woken'); },
@@ -71,7 +71,7 @@ export function createDuty(g: Game): Duty {
 
   // ---- from one stage to the next
   const rise = () => { if (sat && g.view === 'cockpit') g.view = 'chase'; sat = false; };
-  function enter(s: DutyStage) { if (stage === 'check') { check.end(); rise(); } stage = s; leg = 0; away = wait = held = 0; spot = null; odo = g.bus.odo; ate = false; pace = Math.max(PACE, (now().dep - READY - clock) / FLY); prompt = null; asked = ''; if (s === 'check') check.begin(0); if (s === 'trip') { objective(null); mark(null); aim.at = null; } g.events.emit('duty:stage', { stage: s, trip }); }
+  function enter(s: DutyStage) { if (stage === 'check') { check.end(); rise(); } stage = s; leg = 0; away = wait = held = 0; spot = null; odo = g.bus.odo; ate = false; pace = Math.max(PACE, (now().dep - READY - clock) / FLY); prompt = null; if (s === 'check') check.begin(0); if (s === 'trip') { objective(null); mark(null); aim.at = null; } g.events.emit('duty:stage', { stage: s, trip }); }
   /** Bus to a place, behind a black screen if it is far or not drawn yet. */
   async function move(to: Spot) {
     const mineRun = run; busy = true; dest = to; prompt = null;
@@ -106,7 +106,7 @@ export function createDuty(g: Game): Duty {
       }
       if (onFoot()) { say('All good. Get in the bus', 'Six things in the cab, then we go'); return; }
       if (!sat && g.view === 'chase') { sat = true; g.view = 'cockpit'; }
-      if (!k) { press(check.answer, () => {}, ''); return; } say(k.line, to); const T = tasks.term; if (k.id === 'console' || k.id === 'sign') { if (k.id === 'console' ? T.user : T.sign === 'route' && T.at === null) { check.act(); return; } if (asked !== k.id) { T.open(); if (T.at) asked = k.id; } if (T.at) press(k.id === 'sign' ? (T.want === null ? '' : `Click on "${T.view.keys.find((x) => x.n === T.want)?.text ?? ''}"`) : `Click ${T.code}`, () => {}, ''); else press(k.text, () => T.open(), 'Tab'); return; }
+      if (!k) { press(check.answer, () => {}, ''); return; } say(k.line, to); const T = tasks.term; if (k.id === 'console' || k.id === 'sign') { if (k.id === 'console' ? T.user : T.sign === 'route' && T.at === null) { check.act(); return; } if (T.at) press(k.id === 'sign' ? (T.want === null ? '' : `Click on "${T.view.keys.find((x) => x.n === T.want)?.text ?? ''}"`) : `Click ${T.code}`, () => {}, ''); else press(k.text, () => T.open(), 'Tab'); return; }
       press(k.text, check.act, k.key); if ((k.id === 'wipers' && g.bus.wipers) || (k.id === 'brake' && g.input.handbrake)) check.act();
     },
     runout() {
@@ -131,7 +131,7 @@ export function createDuty(g: Game): Duty {
       const b = g.bus, p = yard.desk; if (wait > 0) { wait -= dt; press('', () => {}, ''); return; }
       if (leg < 3) { if (onFoot()) { say('Get back in the bus', 'She is not asleep yet'); return; }
         if (leg === 0) { const set = () => { leg = 1; wait = 0.6; g.audio?.play('park_brake'); }; say('Put on the parking brake', 'Then the engine, then the saloon'); press('Parking brake', set, 'Space'); if (g.input.handbrake) set(); }
-        else if (leg === 1 && tasks.term.user) { say('Log off at the terminal', 'Then the engine'); if (tasks.term.at) press('Click on "Log off"', () => {}, ''); else press('Log off at the terminal', () => tasks.term.logOff(), 'Tab'); if (asked !== 'bye') { tasks.term.logOff(); if (tasks.term.at) asked = 'bye'; } }
+        else if (leg === 1 && tasks.term.user) { say('Log off at the terminal', 'Then the engine'); if (tasks.term.at) press('Click on "Log off"', () => {}, ''); else press('Log off at the terminal', () => tasks.term.logOff(), 'Tab'); }
         else if (leg === 1) { say('Switch off the engine'); press('Switch off the engine', () => { leg = 2; wait = 1.2; b.head = false; b.wipers = 0; g.audio?.play('engine_off'); }); }
         else { say('Look through the saloon', 'Nobody sleeps here tonight'); press('Look through the saloon', () => saloon.start(tasks.lost)); } return; }
       if (!onFoot()) { say('Get off the bus', leg < 5 ? 'One last look round her' : 'Sign off at the desk'); return; }

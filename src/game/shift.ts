@@ -193,7 +193,7 @@ export function createShift(g: Game): Shift {
       const jam = inJam(dt), held = phase === 'drive' && (jam || atRed() || v < 3 && !!g.happen.current || g.view === 'walk' && !!(g.foot as { errands?: { active: string | null } }).errands?.active);
       if (moving) { real += dt; const wait = phase === 'serve' && (doneT < 4 || shut && v < 0.5 && doneT < 8), hold = phase === 'serve' && !shut && doneT > 0 && self.late < -early(); if (hold) clock += dt * (g.duty.on ? 1 : 2); else if (!wait && !held) clock += dt; }
       const due = planAt(phase === 'serve' ? track.route.stopS[self.next] : self.along) - origin; if (g.coach.tutorial && tally.stops + tally.missed.length < 2) clock = due; self.late = g.duty.late ?? clock - due; // in a duty the real timetable counts; no timetable while somebody learns to drive
-      if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > (g.duty.on ? tardy() : 90) && clock > lateSaid) { lateSaid = clock + 150; g.say('boss_late', 'boss'); }
+      if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > (g.duty.on ? tardy() : 90) && clock > lateSaid) { lateSaid = clock + (g.duty.on ? 300 : 150); g.say('boss_late', 'boss'); }
       comfort(dt); if (!g.duty.on) shave(dt); if (phase === 'serve') { serve(dt); return; }
       const S = track.route.stopS, i = self.next, s = stopAt(i), left = S[i] - self.along, away = Math.hypot(s.bx - b.x, s.bz - b.z);
       const empty = !wanted(i), shown = empty && left < 140; // duty: the captain sees that nobody is there

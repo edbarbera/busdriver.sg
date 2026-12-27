@@ -8,7 +8,7 @@ import { createChair, type Chair } from './chair';
 import type { DutyJob, DutyKey } from './api';
 import type { Count } from './count';
 import { createOrders } from './orders';
-import { createTerminal, type Desk, type Msg, type TermKept, type Terminal } from './terminal';
+import { createTerminal, type Desk, type Happening, type Msg, type TermKept, type Terminal } from './terminal';
 
 export interface Prompt { key: string; text: string; act(): void }
 interface Job extends DutyJob { ok(): void; miss(): void; /** Asked every step: it has settled itself. */ over?(): boolean }
@@ -18,8 +18,8 @@ export interface Tasks {
   /** Lost property that a passenger handed over during a trip. */ found?(what: string): void; /** One of the jobs was clicked. */ act(id: string): void; key(k: DutyKey): void; /** trip: a trip runs. late: seconds behind. */ step(dt: number, trip: boolean, late: number): void;
   /** The names of what is broken and was left like that. */ faults(l: string[]): void; /** signedOn: the checks in the cab are over. */ start(kept: TasksKept | undefined, signedOn: boolean): void; /** For tests: let this come up now. */ come(id: string): unknown; keep(): TasksKept; /** A trip begins or ends: nothing stays open. */ clear(): void; stop(): void;
 }
-/** Seconds between two things that control, passengers and the bus itself come up with. */
-const GAP = [16, 30] as const;
+/** Seconds of driving between two things that passengers and the bus itself come up with, and between two that control wants: two or three in a trip. */
+const GAP = [35, 60] as const, CONTROL = [180, 270] as const;
 const LEVEL = ['off', 'low', 'medium', 'high'], COOL = [0, 5, 8.5, 12], WARM = 26.8, COLD = 21.2;
 const PA = {
   move: ['Please move to the back. The back also got view.', 'Move in, please. There is space for ten more, and a trolley.'],
@@ -30,7 +30,7 @@ const PA = {
 };
 
 export function createTasks(g: Game, count: () => Count, live: () => boolean): Tasks {
-  let jobs: Job[] = [], trip = false, late = 0, wait = 0, talk = 0 /* seconds until the last call is over */, after: (() => void) | null = null, paT = 0, level = 2, temp = 25, airT = 0, wetT = 0, dryT = 0, darkT = 0, blockT = 0, blockAt = -999, cardT = 0, asking: ((i: number) => void) | null = null, broken: string[] = [], chairs = 0, ringT = 0, lamp = false /* one warning light a trip is enough */, recent: string[] = [], stops = 0, later: { t: number; f(): void }[] = []; const E = g.events, pick = <T>(l: readonly T[]) => l[Math.floor(g.random() * l.length)];
+  let jobs: Job[] = [], trip = false, late = 0, wait = 0, talk = 0 /* seconds until the last call is over */, after: (() => void) | null = null, paT = 0, level = 2, temp = 25, airT = 0, wetT = 0, dryT = 0, darkT = 0, blockT = 0, blockAt = -999, cardT = 0, asking: ((i: number) => void) | null = null, broken: string[] = [], chairs = 0, ringT = 0, lamp = false /* one warning light a trip is enough */, recent: string[] = [], stops = 0, bossT = 0, bossAt = -99 /* when control last said something, whatever about */, later: { t: number; f(): void }[] = []; const E = g.events, pick = <T>(l: readonly T[]) => l[Math.floor(g.random() * l.length)];
   const bus = (who: SpeakerKind, line: string) => E.emit('say', { who, line, from: 'bus' }), control = (line: string) => E.emit('say', { who: 'boss', line, from: 'radio' }), grumble = (n: number, why: string) => g.law.add(n, why), work = (name: string, ok: boolean) => count().work(name, ok);
   const chair = createChair(g, { done(ok) { work('Ramp for wheelchairs', ok); if (!ok) grumble(0.4, 'Left a wheelchair behind'); } });
   const has = (id: string) => jobs.some((j) => j.id === id), drop = (j: Job) => { jobs = jobs.filter((x) => x !== j); };
@@ -39,7 +39,7 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
   // ---- the radio
   /** Control calls, on the radio and on the screen of the terminal. Answered, it says what it wants, and the terminal takes the answer. */
   function call(line: string, a: Msg['a'], then: (i: number) => void) {
-    ringT = 0; if (!add('call', 'G', 'Control is calling: answer', 26, () => { g.audio?.play('radio_click'); work('Calls from control', true); after = () => { control(line); term.ask({ text: line, a, then, call: true }); }; talk = 0.6; }, () => { work('Calls from control', false); control('Captain? Hello? Never mind, I talk to the plant.'); }, undefined, [])) return false; term.ring(); return true;
+    ringT = 0; if (!add('call', 'G', 'Control is calling: answer', 26, () => { g.audio?.play('radio_click'); work('Calls from control', true); after = () => { control(line); term.ask({ text: line, a, then, call: true }); }; talk = 0.6; }, () => { work('Calls from control', false); }, undefined, [])) return false; term.ring(); return true;
   }
 
   // ---- the microphone
@@ -50,7 +50,7 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
   const outside = () => 27 + 6 * (1 - g.env.night) - g.env.rain * 3, cool = (by: number) => { level = clamp(level + by, 0, 3); g.audio?.play('aircon_fan'); };
   const desk: Desk = {
     get jobs() { return jobs; }, add, settle(id) { const j = jobs.find((x) => x.id === id); if (j) { drop(j); j.ok(); } return !!j; }, fail(id) { const j = jobs.find((x) => x.id === id); if (j) drop(j); }, name(id, text) { const j = jobs.find((x) => x.id === id); if (j) j.text = text; },
-    control(line) { after = () => control(line); talk = 1.6; }, act(id) { tasks.act(id); }, refuse() { const j = jobs.find((x) => x.id === 'call'); if (!j) return; drop(j); work('Calls from control', false); after = () => control(pick(['Not now? Then when? Public holiday?', 'Okay, okay. I call the plant.'])); talk = 1; }, bus, work, grumble, get level() { return level; }, get temp() { return temp; }, air: cool,
+    control(line) { after = () => control(line); talk = 1.6; }, act(id) { tasks.act(id); }, refuse() { const j = jobs.find((x) => x.id === 'call'); if (!j) return; drop(j); work('Calls from control', false); }, bus, work, grumble, get level() { return level; }, get temp() { return temp; }, air: cool,
     announce(kind) { if (has('pa')) { tasks.key('pa'); return; } if (kind !== 'next') { say(PA[kind]); return; } const S = g.shift, r = S.route; say([r ? `Next stop, ${stopName(g.world.stops[r.stops[Math.min(S.next, r.stops.length - 1)]].name)}.` : 'This bus is not in service. Not even a little.']); },
   };
   const term = createTerminal(g, desk);
@@ -61,15 +61,15 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
   });
 
   // ---- what can come up, how likely, and when it makes sense
-  const EVENTS: { id: string; w: number; when(): boolean; go(): boolean }[] = [
+  const EVENTS: Happening[] = [
     { id: 'move', w: 2, when: () => g.pax.aboard > g.bus.spec.seats * 0.45, go: () => speakUp('move', 'Ask them to move to the back', pick(['auntie', 'makcik', 'office_f']), 'Eh, the back so empty, why everybody stand here?', 'Nobody moves to the back') },
     { id: 'seat', w: 2, when: () => g.pax.aboard > 8, go: () => speakUp('seat', 'Ask for a seat for the ah ma', pick(['akka', 'nsf', 'student_f']), 'Excuse me, this ah ma has nowhere to sit.', 'Nobody gave up a seat') },
     { id: 'loud', w: 2, when: () => g.pax.aboard > 4, go: () => speakUp('loud', 'Loud phone: say something', pick(['uncle', 'pakcik', 'office_m']), 'Whose phone is that? Whole bus also listening to the drama.', 'Loud phone, no captain') },
     { id: 'lamp', w: 1.1, when: () => !lamp && stops > 1, go: () => { lamp = true; const what = broken[0] ?? pick(['Door sensor', 'Battery charge', 'Washer fluid low']); g.audio?.play('warn_buzzer'); return add('call', 'G', `Warning light: ${what.toLowerCase()}. Tell control`, 40, () => { g.audio?.play('radio_click'); work('Faults reported', true); after = () => control(broken.length ? 'And you saw that this morning? Drive gently. Workshop will wait for you.' : 'That sensor is always crying. Carry on, I make a note.'); talk = 0.7; }, () => { work('Faults reported', false); grumble(0.15, 'Drove on with a warning light'); }); } },
     ...term.happenings, ...orders,
   ];
-  function something(id?: string) {
-    if (id) return !!EVENTS.find((e) => e.id === id && e.when())?.go(); const l = EVENTS.filter((e) => !recent.includes(e.id) && e.when()); let r = g.random() * l.reduce((s, e) => s + e.w, 0); const e = l.find((x) => (r -= x.w) <= 0); if (!e || !e.go()) return; recent.push(e.id); if (recent.length > 11) recent.shift();
+  function something(id?: string, boss = false) {
+    if (id) return !!EVENTS.find((e) => e.id === id && e.when())?.go(); const l = EVENTS.filter((e) => !!e.control === boss && !recent.includes(e.id) && e.when()); let r = g.random() * l.reduce((s, e) => s + e.w, 0); const e = l.find((x) => (r -= x.w) <= 0); if (!e || !e.go()) return false; recent.push(e.id); if (recent.length > 4) recent.shift(); return true;
   }
 
   // ---- the saloon's air, the glass, the lamps
@@ -92,6 +92,7 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
     g.hud.choice({ text: 'The card has no money left, and they look at you.', items: [{ text: 'Let them ride', note: 'Pay double next time' }, { text: 'Ask for coins', note: 'Rules are rules' }], secs: cardT, pick: (i) => asking?.(i) });
   });
   E.on('bus:door', ({ door, open }) => { if (door === 'front' && !open && live() && trip && g.view !== 'walk' && g.pax.done && g.pax.aboard > 6 && g.time - blockAt > 240 && g.random() < 0.09) { blockAt = g.time; blockT = 0.55; } });
+  E.on('say', ({ who }) => { if (who === 'boss') bossAt = g.time; });
   E.on('stop:arrive', ({ stop }) => { if (!live() || !trip) return; stops++; chair.open(g.shift.next, stop, g.shift.next >= (g.shift.route?.stops.length ?? 1) - 1); });
   E.on('stop:depart', () => { if (!live() || !trip) return; chair.leave(); if (stops === 3 && broken.length) { const f = broken.shift()!; after = () => { control(`Captain, the inspector was at that stop. He wrote: ${f.toLowerCase()}. Ten dollars, from your pay.`); count().fine(10, `Inspector: ${f.toLowerCase()}`); g.hud.toast('Inspector', `${f}. $10`, 'bad'); }; talk = 4; } });
   E.on('bus:bump', ({ what, speed }) => { if (!live() || what === 'kerb' || what === 'person' || speed < 1.2) return; add('bump', 'G', 'You hit something: tell control', 45, () => { g.audio?.play('radio_click'); work('Bumps reported', true); after = () => control('Copy. Anybody hurt? No? Good. The rest is paint.'); talk = 0.7; }, () => { work('Bumps reported', false); grumble(0.25, 'Bump not reported'); }); });
@@ -113,12 +114,12 @@ export function createTasks(g: Game, count: () => Count, live: () => boolean): T
       if (k) tasks.key(k); else if (j.key === 'L') g.input.tap('lights'); else if (j.key === 'H') { E.emit('bus:horn', { on: true }); setTimeout(() => E.emit('bus:horn', { on: false }), 350); } else if (j.key === 'Tab') { term.close(); term.open(); }
     },
     step(dt, onTrip, l) {
-      if (onTrip !== trip) { trip = onTrip; tasks.clear(); stops = 0; lamp = false; wait = 10 + g.random() * 8; if (trip) chairs = 1 + +(g.random() < 0.4); } late = l; paT -= dt; const b = g.bus;
+      if (onTrip !== trip) { trip = onTrip; tasks.clear(); stops = 0; lamp = false; wait = 20 + g.random() * 15; bossT = 60 + g.random() * 40; if (trip) chairs = 1 + +(g.random() < 0.4); } late = l; paT -= dt; const b = g.bus;
       if (talk > 0 && (talk -= dt) <= 0 && after) { const f = after; after = null; f(); }
       for (const x of later.splice(0)) if ((x.t -= dt) <= 0) x.f(); else later.push(x); term.think(dt, trip, late); if (blockT > 0 && (blockT -= dt) <= 0) { b.doorsWant = true; g.audio?.play('door_alarm'); g.hud.toast('Something is in the door', 'Shut them once more', 'bad'); bus('auntie', 'Eh, eh, my trolley! Wait, wait!'); }
       if (asking && (cardT -= dt) <= 0) asking(0);
-      climate(dt); glass(dt); if (trip) { chairAhead(); if (Math.abs(b.speed) > 2 && !chair.call && (wait -= dt) <= 0) { if (jobs.some((j) => j.key) || asking) wait = 5; /* one thing after the other */ else { wait = GAP[0] + g.random() * (GAP[1] - GAP[0]); something(); } } } chair.step(dt);
-      if (has('call') && (ringT -= dt) <= 0 && !jobs.find((j) => j.id === 'call')!.text.startsWith('Warning')) { ringT = 5; g.audio?.play('radio_call'); }
+      climate(dt); glass(dt); if (trip) { chairAhead(); if (Math.abs(b.speed) > 2 && !chair.call && (wait -= dt) <= 0) { if (jobs.some((j) => j.key) || asking) wait = 5; /* one thing after the other */ else { wait = GAP[0] + g.random() * (GAP[1] - GAP[0]); something(); } } if (Math.abs(b.speed) > 2 && !chair.call && (bossT -= dt) <= 0) bossT = !jobs.some((j) => j.key) && !asking && g.time - bossAt > 25 && something(undefined, true) ? CONTROL[0] + g.random() * (CONTROL[1] - CONTROL[0]) : 8; } chair.step(dt);
+      if (has('call') && (ringT -= dt) <= 0 && !jobs.find((j) => j.id === 'call')!.text.startsWith('Warning')) { ringT = 11; g.audio?.play('radio_call'); }
       for (const j of jobs) { if (j.over?.()) { drop(j); continue; } if (j.id === 'air') j.text = `Saloon ${temp.toFixed(0)}°, too ${temp > 24 ? 'warm' : 'cold'}. Aircon is ${LEVEL[level]}`; if (g.view === 'walk') continue; /* nobody can do that from outside */ j.left = clamp(j.left - dt, 0, j.of); if (j.left <= 0) { drop(j); j.miss(); } }
     },
     start(k, signedOn) { tasks.stop(); term.start(k?.term, signedOn); level = k?.level ?? (g.env.night > 0.5 ? 1 : 2); temp = k?.temp ?? 27; tasks.lost = k?.lost ?? null; airT = 45; },

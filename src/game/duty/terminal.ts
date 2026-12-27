@@ -14,7 +14,7 @@ type Page = 'login' | 'home' | 'call' | 'msgs' | 'line' | 'seats' | 'pay' | 'rep
 export interface Msg { text: string; /** The answer to a call: the call itself is on the sheet already. */ call?: boolean; a: readonly [string, string]; then?(i: number): void }
 export interface TermKept { code: string; user: boolean; sign: Sign; sold: number; cash: number }
 /** What can come up during a trip: how likely, and when it makes sense. go() = false: not now. */
-export interface Happening { id: string; w: number; when(): boolean; go(): boolean }
+export interface Happening { /** It comes from control, which has to leave the captain alone most of the time. */ control?: boolean; id: string; w: number; when(): boolean; go(): boolean }
 /** What the terminal needs from tasks.ts. */
 export interface Desk {
   readonly jobs: readonly DutyJob[]; /** Do what this job wants, as if its key was pressed. */ act(id: string): void; /** Control was calling and the captain does not want to. */ refuse(): void; add(id: string, key: string, text: string, secs: number, ok: () => void, miss: () => void, over?: () => boolean, path?: readonly number[]): boolean; /** Done: away with it. false = there was no such job. */ settle(id: string): boolean; /** Away with it, not done. */ fail(id: string): void; name(id: string, text: string): void;
@@ -23,7 +23,7 @@ export interface Desk {
 }
 export interface Terminal extends DutyTerm {
   /** Somebody has signed on at it. */ readonly user: boolean; readonly code: string; readonly sign: Sign; /** The bus is waiting at a stop because control asked for it. */ readonly holding: boolean; readonly happenings: readonly Happening[]; /** What the captain wants for lunch, once control has asked. */ meal: string | null;
-  /** Control is calling: the screen shows it. */ ring(): void; /** Control writes and wants an answer. */ ask(m: Msg): boolean; /** Where is the bus? The captain clicks on the next stop. */ where(then: (right: boolean) => void): boolean;
+  /** Control is calling: a screen that is open shows it. It never opens by itself, only the captain takes the eyes off the road. */ ring(): void; /** Control writes and wants an answer. */ ask(m: Msg): boolean; /** Where is the bus? The captain clicks on the next stop. */ where(then: (right: boolean) => void): boolean;
   /** Something is on one of the seats: the captain finds it on the plan. */ mark(what: string, work: string, then?: () => void): boolean; /** Wait at the next stop. */ hold(): boolean; /** The list for the inspector has been printed since this was set to false. */ listed: boolean;
   open(page?: Page): void; close(): void; logOff(): void; /** Somebody pays with coins: 1 adult, 2 student, 3 senior, 4 child. */ coins(kind: number): void; /** Something to read, no hurry. */ note(text: string): void;
   /** Off trips and on them, every step while the day runs. */ step(dt: number, usable: boolean): void; /** Jobs that come from the terminal itself. */ think(dt: number, trip: boolean, late: number): void; start(kept: TermKept | undefined, signedOn: boolean): void; keep(): TermKept; stop(): void;
@@ -53,13 +53,14 @@ export function createTerminal(g: Game, desk: Desk): Terminal {
   const pick = <T>(l: readonly T[]) => l[Math.floor(g.random() * l.length)], beep = () => g.audio?.play('term_beep'), route = () => dutyRoute(g), job = (id: string) => desk.jobs.find((j) => j.id === id), jobbed = () => desk.jobs.find((j) => j.key === 'Tab' && j.path), ringing = () => !!job('call')?.path, now = () => g.duty.plan?.trips[g.duty.trip];
   const signText = (s: Sign) => (s === 'route' ? route().service : s === 'off' ? 'Off service' : s === 'last' ? 'Last bus' : 'Bus full');
   const blind = () => g.bus.model.setBlind(k.sign === 'off' ? '' : route().service, k.sign === 'route' ? stopName(route().to) : signText(k.sign));
+  /** The camera leans over to the real screen only if it was opened like that: a panel that is open when the bus stops stays a panel. */ let lean = false; const inCab = () => g.view === 'cockpit' && Math.abs(g.bus.speed) < 0.5;
   /** A word on the screen for a moment, then the first page again. */
   const tell = (text: string, tone: Tone = 'ok', back: Page = 'home') => { sent = { text, tone, t: 1.5, back }; page = 'sent'; };
   const target = (path?: readonly number[]): Page | undefined => (path?.[0] === 7 ? find?.page : PAGES[path?.[0] ?? 0]), names = () => (g.shift.route?.stops ?? []).map((i) => stopName(g.world.stops[i].name)), dollars = (c: number) => `$${(c / 100).toFixed(2)}`;
   /** The key that helps now, by the way through the keys that comes with the job. */
   function want(): { n: number; sure: boolean } | null {
     if (page === 'login') return { n: +k.code[typed.length], sure: true }; if (page === 'bye') return { n: 1, sure: true }; if (page === 'sent') return null;
-    if (page === 'call') return { n: 1, sure: true }; if (page === 'msgs' && msgs.length) return { n: 1, sure: false }; if (find && page === find.page) return { n: find.right, sure: false }; if (page === 'pay' && change) { const left = change.paid - change.fare - change.hand; return { n: COIN + MONEY.findIndex((m) => m <= left), sure: false }; }
+    if (page === 'call') return { n: 1, sure: true }; if (page === 'home' && ringing()) return { n: 7, sure: false }; if (page === 'msgs' && msgs.length) return { n: 1, sure: false }; if (find && page === find.page) return { n: find.right, sure: false }; if (page === 'pay' && change) { const left = change.paid - change.fare - change.hand; return { n: COIN + MONEY.findIndex((m) => m <= left), sure: false }; }
     const path = g.duty.stage === 'check' ? [3, 1] : jobbed()?.path; if (!path) return null; if (page === 'home') return { n: path[0], sure: true }; if (page !== target(path)) return { n: 6, sure: true }; return { n: path[1] ?? 1, sure: path[1] !== undefined };
   }
 
@@ -102,7 +103,7 @@ export function createTerminal(g: Game, desk: Desk): Terminal {
     if (s === 'off') desk.bus('auntie', 'Eh captain, the sign says off service. Then I sit here for what?'); else if (s === 'full' && g.pax.aboard < g.bus.spec.seats * 0.8) desk.bus('uncle', 'Bus full? I can lie down on five seats.');
   }
   function report(i: number) {
-    const j = job('rep'); if (j?.path?.[1] === i + 1) { desk.settle('rep'); desk.work('Reports to control', true); tell('Report sent'); desk.control(COPY[i]); return; }
+    const j = job('rep'); if (j?.path?.[1] === i + 1) { desk.settle('rep'); desk.work('Reports to control', true); tell('Report sent'); return; }
     tell('Report sent'); const true1 = (i === 0 && (g.duty.late ?? 0) > TOLERANCE.late) || (i === 1 && g.pax.aboard > g.bus.spec.seats * 0.9); desk.control(true1 ? COPY[i] : WHY[i]);
   }
   function ticket(i: number) {
@@ -133,26 +134,26 @@ export function createTerminal(g: Game, desk: Desk): Terminal {
 
   // ---- what comes up
   /** Control writes and wants an answer. */
-  function ask(m: Msg) { if (!desk.add('msg', 'Tab', 'Control wants an answer', 50, () => {}, () => { msgs = msgs.filter((x) => x !== m); desk.work('Messages answered', false); desk.control('Captain, I wrote to you. The screen is not a night light.'); }, undefined, [1])) return false; msgs.unshift(m); g.audio?.play('term_msg'); if (open && (page === 'home' || page === 'sent')) { page = 'msgs'; idle = 0; } return true; }
+  function ask(m: Msg) { if (!desk.add('msg', 'Tab', 'Control wants an answer', 50, () => {}, () => { msgs = msgs.filter((x) => x !== m); desk.work('Messages answered', false); }, undefined, [1])) return false; msgs.unshift(m); g.audio?.play('term_msg'); if (open && (page === 'home' || page === 'sent')) { page = 'msgs'; idle = 0; } return true; }
   const trouble = (n: number, text: string, who: SpeakerKind, line: string) => { if (!desk.add('rep', 'Tab', text, 50, () => {}, () => { desk.work('Reports to control', false); desk.grumble(0.12, 'Nobody told control'); }, undefined, [2, n])) return false; desk.bus(who, line); return true; };
   const stopsLeft = () => (g.shift.route ? g.shift.route.stops.length - 1 - g.shift.next : 0);
   const happenings: Happening[] = [
-    { id: 'road', w: 1, when: () => stopsLeft() > 1, go: () => ask({ text: pick(['One lane is closed further on. Somebody is looking for a pipe. Tell your passengers?', 'Event at the Bay tonight, many people on the road. Tell your passengers?']), a: ['Tell them', 'Noted'], then: (i) => { if (i) desk.control('Copy. Then you explain when they ask.'); else { desk.announce('late'); desk.work('Announcements', true); } } }) },
-    { id: 'quiz', w: 0.9, when: () => true, go: () => { const q = QUIZ[quiz++ % QUIZ.length]; return ask({ text: q.q, a: q.a, then: (i) => desk.control(i === q.right ? q.yes : q.no) }); } },
-    { id: 'meal', w: 2.5, when: () => !self.meal && !!g.duty.plan?.trips.some((t, i) => t.rest && i >= g.duty.trip), go: () => ask({ text: 'The canteen asks what you want for lunch.', a: ['Chicken rice', 'Mee rebus'], then: (i) => { self.meal = i ? 'Mee rebus' : 'Chicken rice'; desk.control(i ? 'Mee rebus. Mind the uniform.' : 'Chicken rice. Everybody says chicken rice.'); } }) },
-    { id: 'extra', w: 0.7, when: () => true, go: () => ask({ text: 'Raju has a wedding on Sunday. Can you take his early duty?', a: ['Can', 'Sorry, cannot'], then: (i) => desk.control(i ? 'Never mind. I ask everybody, then I ask you again.' : 'You are an angel. He will bring you briyani.') }) },
-    { id: 'spill', w: 1.4, when: () => !find && g.pax.aboard > 3, go: () => { if (!self.mark('Spilled kopi', 'Seats marked for the cleaner', () => desk.control(COPY[2]))) return false; desk.bus(pick(['student_f', 'office_f', 'auntie']), pick(['Captain, somebody\'s bubble tea is going for a walk back here.', 'Eh, this seat all wet! Kopi everywhere!'])); return true; } },
-    { id: 'sick', w: 0.8, when: () => !find && g.pax.aboard > 3, go: () => { if (!self.mark('Sick uncle', 'Seats marked for the ambulance man', () => desk.control(COPY[3]))) return false; desk.bus(pick(['akka', 'nsf', 'makcik']), 'Captain, this uncle is not feeling well. He is a bit green.'); return true; } },
+    { control: true, id: 'road', w: 1, when: () => stopsLeft() > 1, go: () => ask({ text: pick(['One lane is closed further on. Somebody is looking for a pipe. Tell your passengers?', 'Event at the Bay tonight, many people on the road. Tell your passengers?']), a: ['Tell them', 'Noted'], then: (i) => { if (i) desk.control('Copy. Then you explain when they ask.'); else { desk.announce('late'); desk.work('Announcements', true); } } }) },
+    { control: true, id: 'quiz', w: 0.9, when: () => true, go: () => { const q = QUIZ[quiz++ % QUIZ.length]; return ask({ text: q.q, a: q.a, then: (i) => desk.control(i === q.right ? q.yes : q.no) }); } },
+    { control: true, id: 'meal', w: 2.5, when: () => !self.meal && !!g.duty.plan?.trips.some((t, i) => t.rest && i >= g.duty.trip), go: () => ask({ text: 'The canteen asks what you want for lunch.', a: ['Chicken rice', 'Mee rebus'], then: (i) => { self.meal = i ? 'Mee rebus' : 'Chicken rice'; desk.control(i ? 'Mee rebus. Mind the uniform.' : 'Chicken rice. Everybody says chicken rice.'); } }) },
+    { control: true, id: 'extra', w: 0.7, when: () => true, go: () => ask({ text: 'Raju has a wedding on Sunday. Can you take his early duty?', a: ['Can', 'Sorry, cannot'], then: (i) => desk.control(i ? 'Never mind. I ask everybody, then I ask you again.' : 'You are an angel. He will bring you briyani.') }) },
+    { id: 'spill', w: 1.4, when: () => !find && g.pax.aboard > 3, go: () => { if (!self.mark('Spilled kopi', 'Seats marked for the cleaner')) return false; desk.bus(pick(['student_f', 'office_f', 'auntie']), pick(['Captain, somebody\'s bubble tea is going for a walk back here.', 'Eh, this seat all wet! Kopi everywhere!'])); return true; } },
+    { id: 'sick', w: 0.8, when: () => !find && g.pax.aboard > 3, go: () => { if (!self.mark('Sick uncle', 'Seats marked for the ambulance man')) return false; desk.bus(pick(['akka', 'nsf', 'makcik']), 'Captain, this uncle is not feeling well. He is a bit green.'); return true; } },
     { id: 'rowdy', w: 1, when: () => g.pax.aboard > 8, go: () => trouble(5, 'Trouble at the back: report it', pick(['auntie', 'office_m', 'anneh']), pick(['These two are fighting over one seat. Both are standing!', 'Boys at the back are doing pull-ups on the handrail, captain.'])) },
     { id: 'full', w: 2.4, when: () => g.pax.aboard > g.bus.spec.seats * 0.95, go: () => trouble(2, 'The bus is full: report it', 'office_m', 'Captain, no more space. I am standing on somebody.') },
   ];
   /** Waiting because control asked for it. True = done. */
-  function held() { if (!hold) return true; if (!hold.from) return false; const left = HOLD - (g.time - hold.from); if (left > 0) { desk.name('hold', `Hold here, ${Math.ceil(left)} s to go`); return false; } hold = null; desk.work('Held for the bus ahead', true); desk.control('Thank you, captain. Now you may go.'); return true; }
+  function held() { if (!hold) return true; if (!hold.from) return false; const left = HOLD - (g.time - hold.from); if (left > 0) { desk.name('hold', `Hold here, ${Math.ceil(left)} s to go`); return false; } hold = null; desk.work('Held for the bus ahead', true); return true; }
   /** What the sign should say. null = whatever. */
   function should(): Sign | null { const s = g.duty.stage; if (s === 'runin' || s === 'park') return 'off'; if (s !== 'trip' && s !== 'layover') return null; if (k.sign === 'full' && g.pax.aboard > g.bus.spec.seats * 0.8) return null; return now()?.last ? 'last' : 'route'; }
   function signs(dt: number) {
     signT -= dt; const s = should(); if (!s || k.sign === s || signT > 0 || job('sign')) return; const n = SIGNS.indexOf(s) + 1;
-    desk.add('sign', 'Tab', `Change the sign to ${s === 'route' ? signText(s) : `"${signText(s)}"`}`, 70, () => {}, () => { signT = 60; desk.work('Signs', false); desk.grumble(0.1, 'Wrong sign on the bus'); desk.control(`Captain, your sign still says ${signText(k.sign).toLowerCase()}. People are asking me.`); }, () => { const w = should(); if (w === s && k.sign !== s) return false; if (k.sign === s) desk.work('Signs', true); return true; }, [3, n]);
+    desk.add('sign', 'Tab', `Change the sign to ${s === 'route' ? signText(s) : `"${signText(s)}"`}`, 70, () => {}, () => { signT = 60; desk.work('Signs', false); desk.grumble(0.1, 'Wrong sign on the bus'); }, () => { const w = should(); if (w === s && k.sign !== s) return false; if (k.sign === s) desk.work('Signs', true); return true; }, [3, n]);
   }
   const E = g.events, live = () => g.duty.on && g.duty.stage === 'trip';
   E.on('stop:arrive', () => { if (live() && hold && !hold.from) hold.from = g.time; });
@@ -161,17 +162,17 @@ export function createTerminal(g: Game, desk: Desk): Terminal {
 
   const self: Terminal = {
     view: { title: '', clock: '', pax: 0, bell: false, keys: [] }, rev: 0, taps: 0, last: 0, meal: null, happenings, listed: false, ask,
-    get ready() { return usable && k.user; }, ring() { if (!usable || !k.user) return; if (!open) { open = true; page = 'home'; } if (!find && !change) { page = 'call'; idle = 0; } },
+    get ready() { return usable && (k.user || g.duty.stage === 'check'); }, ring() { if (open && k.user && !find && !change) { page = 'call'; idle = 0; } },
     where(then) { const S = g.shift, on = names(), at = Math.min(S.next + (S.done[S.next] ? 1 : 0), on.length - 1), same = (n: number) => on[n - STOP] === on[at]; return look({ page: 'line', text: 'Click on your next stop', right: STOP + at, ok: () => true, then: (n) => { const S = g.shift, l = names(), now = Math.min(S.next, l.length - 1), ok = same(n) || l[n - STOP] === l[now]; desk.settle('find'); tell('Sent'); then(ok); } }, 'find', 'Show control where you are', 40, () => { desk.work('Told control the place', false); desk.control('No answer. I ask the bus stops, one by one.'); }); },
     mark(what, work, then) { const seat = Math.floor(g.random() * ROWS * 4), c = seat & 3, text = `Row ${(seat >> 2) + 1}, ${c < 2 ? 'driver' : 'door'} side, ${c === 0 || c === 3 ? 'window' : 'aisle'}`; return look({ page: 'seats', what, text, right: SEAT + seat, ok: (n) => n === SEAT + seat, then: () => { desk.settle('find'); desk.work(work, true); tell('Seat marked'); then?.(); } }, 'find', `${what}: mark the seat`, 55, () => { desk.work(work, false); desk.grumble(0.1, 'Nobody looked after the seat'); }); },
     hold() { if (hold) return false; hold = { from: 0 }; if (desk.add('hold', '', 'Hold 20 seconds at the next stop', 420, () => {}, () => { hold = null; }, held)) return true; hold = null; return false; },
-    get at() { return !open ? null : g.view === 'cockpit' && Math.abs(g.bus.speed) < 0.5 ? 'cab' : 'pad'; }, get user() { return k.user; }, get code() { return k.code; }, get sign() { return k.sign; }, get holding() { return !!hold?.from; }, get want() { return want()?.n ?? null; },
-    open(p) { if (!usable) return; if (!open) beep(); open = true; idle = 0; page = !k.user && g.duty.stage !== 'signoff' ? 'login' : p ?? (g.duty.stage === 'check' ? 'sign' : change ? 'pay' : ringing() ? 'call' : target(jobbed()?.path) ?? 'home'); }, // straight to what is wanted now
+    get at() { return !open ? null : lean && inCab() ? 'cab' : 'pad'; }, get user() { return k.user; }, get code() { return k.code; }, get sign() { return k.sign; }, get holding() { return !!hold?.from; }, get want() { return want()?.n ?? null; },
+    open(p) { if (!usable) return; if (!open) { beep(); lean = inCab(); } open = true; idle = 0; page = !k.user && g.duty.stage !== 'signoff' ? 'login' : p ?? (g.duty.stage === 'signoff' && k.user ? 'bye' : g.duty.stage === 'check' ? 'sign' : change ? 'pay' : ringing() ? 'call' : target(jobbed()?.path) ?? 'home'); }, // straight to what is wanted now
     close() { open = false; if (page !== 'login') page = 'home'; typed = ''; }, toggle() { if (open) self.close(); else self.open(); }, back() { if (!open) return; if (page === 'login' && typed) { typed = typed.slice(0, -1); beep(); } else if (page === 'home' || page === 'login' || page === 'bye') self.close(); else { page = 'home'; beep(); } }, press,
     logOff() { if (open && page === 'bye') return; self.open('bye'); page = 'bye'; }, note(text) { msgs.push({ text, a: ['OK', ''] }); if (msgs.length > 4) msgs.shift(); },
     coins(kind) { cashAt = g.time; desk.add('cash', 'Tab', `Cash fare: print ${kind === 1 ? 'an' : 'a'} ${FARES[kind - 1][0].toLowerCase()} ticket`, 45, () => {}, () => { change = null; if (page === 'pay' || (page === 'sent' && sent.back === 'pay')) page = 'home'; desk.work('Tickets sold', false); desk.grumble(0.06, 'Paid and got no ticket'); }, undefined, [5, kind]); },
     step(dt, can) {
-      usable = can; if (!can && open) self.close(); if (sent.t > 0 && (sent.t -= dt) <= 0 && page === 'sent') { page = sent.back; if (!k.user || (g.duty.stage === 'check' && k.sign === 'route')) self.close(); else if (!jobbed() && page === 'home' && g.duty.stage !== 'check') idle = Math.max(idle, IDLE - 3); }
+      usable = can; if (!can && open) self.close(); if (!inCab()) lean = false; if (open && page === 'home' && k.user && g.duty.stage === 'signoff') page = 'bye'; if (sent.t > 0 && (sent.t -= dt) <= 0 && page === 'sent') { page = sent.back; if (!k.user || (g.duty.stage === 'check' && k.sign === 'route')) self.close(); else if (!jobbed() && page === 'home' && g.duty.stage !== 'check') idle = Math.max(idle, IDLE - 3); }
       if (open && g.duty.stage !== 'check' && g.duty.stage !== 'signoff' && (idle += dt) > IDLE) self.close(); if (page === 'call' && !ringing()) page = 'home'; if ((viewT -= dt) <= 0) { viewT = 0.05; draw(); }
     },
     think(dt, trip, late) { // a queue that does not move is worth a word to control
