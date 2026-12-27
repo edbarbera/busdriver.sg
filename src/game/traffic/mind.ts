@@ -80,8 +80,10 @@ export function createMind(S: Sim): Mind {
   const gapped = (c: Auto, s: Seg | undefined) => !!s && s.lane && s.inner && s.stop < 0 && s.len < c.hl * 2 + 2.5;
   /** Place in the plan of the last curve that has to be taken in one go with the curve at i: only when one of them turns. */
   const lastOf = (c: Auto, i: number) => { let k = i, turns = Math.abs(c.plan[i].turn) > 0.5; while (k + 2 < c.plan.length && gapped(c, c.plan[k + 1])) { k += 2; if (Math.abs(c.plan[k].turn) > 0.5) turns = true; } return turns ? k : i; /* who goes straight over a wide crossing locks nobody in */ };
-  const rank = (c: Auto, k: Seg) => { if (c.police && c.h.siren) return 200; let i = c.plan.indexOf(k); while (i > 1 && gapped(c, c.plan[i - 1])) i -= 2; if (i >= 0 && c.plan[i] !== k && lastOf(c, i) > i) { if (c.at >= i) return 95; /* he is in the gap already: let him out first */ k = c.plan[i]; } const f = k.from!, a = Math.abs(k.turn), t = a < 0.5 ? 4 : k.turn > 0 ? 3 : 0; return (f.stop >= 0 ? 60 : nodes[k.node].signal ? 40 : 40 - Math.min(5, f.edge.cls) * 4) + t + clamp((c.yieldT - 9) * 2, 0, 45); };
-  let mergeA = 0, mergeO: Auto | null = null, mergeG = 0;
+  /** The right of way of a curve: green light, big road, straight on before a turn. */
+  const right = (k: Seg) => { const f = k.from!, a = Math.abs(k.turn), t = a < 0.5 ? 4 : k.turn > 0 ? 3 : 0; return (f.stop >= 0 ? 60 : nodes[k.node].signal ? 40 : 40 - Math.min(5, f.edge.cls) * 4) + t; };
+  const rank = (c: Auto, k: Seg) => { if (c.police && c.h.siren) return 200; let i = c.plan.indexOf(k); while (i > 1 && gapped(c, c.plan[i - 1])) i -= 2; if (i >= 0 && c.plan[i] !== k && lastOf(c, i) > i) { if (c.at >= i) return 95; /* he is in the gap already: let him out first */ k = c.plan[i]; } return right(k) + clamp((c.yieldT - 9) * 2, 0, 45); };
+  let mergeA = 0, mergeO: Thing | null = null, mergeG = 0;
   /** Whose turn is it at the curve k, which starts d metres ahead of the nose? Returns the one to wait for. */
   const judge = (c: Auto, k: Seg, d: number, v0: number): Auto | null => {
     const v = c.speed, rk = rank(c, k), vm = Math.min(v0, Math.abs(k.turn) > 0.6 ? 6 : 14), own = c.sure.includes(k); let wait: Auto | null = null;
@@ -97,6 +99,35 @@ export function createMind(S: Sim): Mind {
       const vo = Math.min(o.plan[o.at].limit * o.pace, Math.abs(q.turn) > 0.6 ? 6 : 14), ti = eta(cin, v, vm), to = f.merge ? ti + 2.6 : late(cout, c, vm), oi = eta(oin, o.speed, vo), oo = late(oout, o, vo);
       if (sure) { if (!f.merge && oo + 0.3 < ti && o.speed > 1) continue; if (!inside && to + 1 < oi) continue; wait = o; continue; }
       const ro = rank(o, q), first = ro > rk + 0.5 || (Math.abs(ro - rk) <= 0.5 && (oi < ti - 0.15 || (oi <= ti + 0.15 && o.id < c.id))); if (first && oi < to + 1.1 && oo > ti - 0.5) wait = o;
+    }
+    return wait;
+  };
+  const way = new Map<Seg, number>(); let wayT = -1;
+  /** The curves the player's bus may take next: metres from its front to the start of each, negative when it is on it. Where the road forks it goes straight on, unless it signals. */
+  const busWay = () => {
+    if (wayT === S.time) return way; wayT = S.time; const B = S.bus, on = [...way.keys()].filter((q) => way.get(q)! < 3); way.clear(); if ((B.speed < 1.6 && (B.speed < 0.1 || S.busAcc < 0.3)) || S.busServing) return way; // it stands, and does not pull away either
+    const x = B.x + B.sn * B.hl, z = B.z + B.cs * B.hl, at = (s: Seg) => { for (let k = 0; k < s.cum.length - 1; k++) { const vx = s.x[k + 1] - s.x[k], vz = s.z[k + 1] - s.z[k], L = Math.hypot(vx, vz) || 1e-3, f = ((x - s.x[k]) * vx + (z - s.z[k]) * vz) / L; if (f < -0.5 || f > L + 0.5 || Math.abs((x - s.x[k]) * vz - (z - s.z[k]) * vx) / L > 2.2 || Math.abs(s.y[k] - B.y) > 2.6 || (vx * B.sn + vz * B.cs) / L < 0.8) continue; return s.cum[k] + f; } return -1; };
+    const go = (s: Seg, d: number) => { // d metres to the end of the lane s
+      if (s.stop >= 0 && d - s.len + s.stop > Math.max(1, (B.speed * B.speed) / 5) && g.world.signalState(s.node, s.stopH) !== 'green') return; // it has to stop there, and still can
+      const o = net.outs(s), sign = g.bus.indicator; for (const q of o) { if (way.has(q) || (o.length > 1 && Math.abs(q.turn) > 0.6 && sign !== (q.turn > 0 ? -1 : 1))) continue; way.set(q, d); if (d + q.len < 70) go(q.to!, d + q.len + q.to!.len); } };
+    for (const q of on) { const a = at(q); if (a >= 0) { way.set(q, -a); go(q.to!, q.len - a + q.to!.len); } } if (way.size) return way;
+    const near = g.world.nearestEdge(x, z, 8, g.bus.heading, B.y); if (near) { const e = near.edge, dir = Math.cos(near.heading - g.bus.heading) > 0 ? 1 : -1; for (let i = 0; i < net.lanes(e.id, dir); i++) { const s = net.lane(e.id, dir, i), a = at(s); if (a >= 0) go(s, s.len - a); } }
+    return way;
+  };
+  /** Does the player's bus come along a way that meets the curve k, so that this driver has to let it go first? Where two lanes flow into one he falls in behind it instead. */
+  const busComes = (c: Auto, k: Seg, d: number, v0: number): boolean => {
+    if (c.police && c.h.siren) return false; const W = busWay(), B = S.bus, u = B.speed, v = c.speed, vm = Math.min(v0, Math.abs(k.turn) > 0.6 ? 6 : 14); let wait = false;
+    for (const [q, f] of k.conf) {
+      const od = W.get(q); if (od === undefined) continue; const inside = od <= 0, bend = Math.abs(q.turn) > 0.6;
+      const um = Math.max(u, bend ? 5 : 11);
+      if (f.merge && Math.abs(k.turn) < 0.6 && !bend) {
+        const cEnd = d + k.len, oEnd = od + q.len; if (cEnd < 0 || cEnd < oEnd - c.hl * 2 - 1 && eta(cEnd, v, v0) + 1.2 < eta(oEnd, u, um, 1.4)) continue; // well in front of it
+        const gap = Math.max(0.1, cEnd - oEnd - B.hl * 2), a = Math.max(cEnd > 14 ? -2 : -4, follow(v, v0, gap, u, c.gapS, c.gapT, c.acc, c.brk, S.busAcc)); if (a < mergeA) { mergeA = a; mergeO = B; mergeG = gap; } continue;
+      }
+      if (!inside && rank(c, k) > right(q) + 0.5) continue;
+      const cin = d + f.a0, cout = d + f.a1 + c.hl * 2, oin = od + f.b0, oout = od + f.b1 + B.hl * 2; if (cout < 0 || oout < 0) continue;
+      const to = f.merge ? late(d + k.len, c, vm) + Math.max(0, u - vm) * 0.15 : late(cout, c, vm); // into its lane: he has to be up to speed as well
+      if (eta(oin, u, um, 1.4) < to + 0.6 && Math.max(0, oout) / Math.max(u, 3) > eta(cin, v, vm) - 0.3) wait = true;
     }
     return wait;
   };
@@ -182,10 +213,10 @@ export function createMind(S: Sim): Mind {
         if (d < sight && !siren && c.force <= 0) {
           let zone = Infinity, cross = false; for (const f of s.conf.values()) { if (f.merge && Math.abs(s.turn) < 0.6) continue; if (d + f.a1 < 0) continue; if (!f.merge) cross = true; if (d + f.a0 > -0.4) zone = Math.min(zone, f.a0); }
           const end = lastOf(c, i); if (d > 0.5 && v < 0.3 && (gap < d || held < d) && c.sure.includes(s)) c.sure.length = 0; // his turn, but he stands behind somebody or at a red light: others may go
-          const own = c.sure.includes(s); let who = judge(c, s, d, v0); if (!own) for (let k = i, e = d; k < end && !who; k += 2) { e += c.plan[k].len + c.plan[k + 1].len; who = judge(c, c.plan[k + 2], e, v0); } if (end > i && d > -0.5) zone = 0;
+          const comes = busComes(c, s, d, v0); if (comes && d + Math.min(zone, s.len) > (v * v) / 5 + 0.3) c.sure.length = 0; /* he can still stop */ const own = c.sure.includes(s); let who = judge(c, s, d, v0); if (!own) for (let k = i, e = d; k < end && !who; k += 2) { e += c.plan[k].len + c.plan[k + 1].len; who = judge(c, c.plan[k + 2], e, v0); } if (end > i && d > -0.5) zone = 0;
           const from = s.from!, at = d + Math.min(zone, s.len) - 0.4, x = from.stop >= 0 && d - from.len + from.stop > -0.5 && Math.abs(from.len - from.stop) < 30 ? Math.min(at, d - from.len + from.stop - 0.5) : at;
           if (!own) {
-            if (who) stopAt(x, 'yield', who); else if ((cross || nodes[s.node].signal) && busCrosses(s, d, v, Math.min(v0, 12))) stopAt(x, 'bus', S.bus);
+            if (who) stopAt(x, 'yield', who); else if (comes || (cross || nodes[s.node].signal) && busCrosses(s, d, v, Math.min(v0, 12))) stopAt(x, 'bus', S.bus);
             else if (x > (v * v) / 4.5 + 0.5 && begs(c, s)) { if (v > 2) S.flash(c); stopAt(x, 'bus', S.bus); }
             else { // do not stand in the box: go only when there is space behind it
               let need = d + s.len, k = i + 1; while (k < c.plan.length && (!c.plan[k].lane || c.plan[k].inner)) need += c.plan[k++].len; need += c.hl * 2 + 1.2;
@@ -202,7 +233,7 @@ export function createMind(S: Sim): Mind {
       const far = (v * v) / 6 + v * 0.6 + 4, wide = c.still > 5 ? c.hw + 0.15 : w + 0.25, hop = Math.max(1, Math.floor(1.6 / step));
       for (let q = 0; q < n && q * step < far; q += hop) { const p = g.peds.near(LX[q], LZ[q], wide + 0.45); if (!p) continue; const dx = p.x - LX[q], dz = p.z - LZ[q], f = q * step + dx * TX[q] + dz * TZ[q]; if (f < -0.2 || Math.abs(dx * TZ[q] - dz * TX[q]) > wide) continue; stopAt(f - 1.6, 'person'); break; }
     }
-    if (mergeO && mergeA < worst) { gap = mergeG; gapV = (mergeO as Auto).speed; gapA = (mergeO as Auto).ax; gap0 = c.gapS; blk = mergeO; }
+    if (mergeO && mergeA < worst) { gap = mergeG; gapV = Math.max(0, (mergeO as Thing).speed); gapA = mergeO === S.bus ? S.busAcc : (mergeO as Auto).ax; gap0 = c.gapS; blk = mergeO; }
     const wasBus = c.blk === S.bus; c.gap = gap; c.gapV = gapV; c.gapA = gapA; c.gap0 = gap0; c.line = line; c.held = held; c.cap = Math.min(cap, v0); c.blk = blk;
     c.why = line < gap && line < 4 + v * 2 ? why : blk ? ((blk as Thing).who as Auto['why']) : ''; if (c.why === 'yield' || c.why === 'room' || (c.why === 'bus' && line < gap)) { if (waitFor) c.blk = waitFor; if (v < 1) c.yieldT += dt; } else if (v > 3) c.yieldT = 0;
 
