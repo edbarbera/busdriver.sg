@@ -64,9 +64,9 @@ export function createShock(g: Game, talk: Talk): Shock {
     update(dt, on, inside, B) {
       cool -= dt; crashT -= dt; gripT -= dt; rough = Math.max(0, rough - dt / 180); wait = Math.max(WAIT, wait - dt / 4); for (const [p, t] of fell) if (t - dt <= 0 || p.st !== 'ride') fell.delete(p); else fell.set(p, t - dt);
       if (thankT > 0 && (thankT -= dt) <= 0 && remark(REFLEX, on)) thanked = g.time + 240;
-      // braking and bends, as those who stand feel them: up to 3 m/s2 is a bus, up to 5 is firm, over that is an emergency
+      // braking and bends, as those who stand feel them: up to 4 m/s2 is a bus, up to 5 is firm, over that is an emergency
       const b = g.bus, av = Math.abs(b.speed), a = -b.acc * Math.sign(b.speed || 1), side = Math.abs(b.lat); if (Math.abs(b.acc) > 1.8 || side > 1.8) gripT = Math.max(gripT, 4);
-      if (a > 3.5) firmT += dt; if (a > 5.2 && topV > 6 && (rashT += dt) > 0.25 && rashT - dt <= 0.25) alarm(on);
+      if (a > 4.1) firmT += dt; if (a > 5.2 && topV > 6 && (rashT += dt) > 0.25 && rashT - dt <= 0.25) alarm(on);
       if (a < 1.2) { if (firmT > 0.6 && rashT <= 0.25 && topV > 5 && !excused()) mind(1, on, () => rough >= 2 && remark(FIRM, on)); firmT = rashT = 0; topV = av; } else topV = Math.max(topV, av);
       if (side > 3.15 && av > 4) { if ((bendT += dt) > 1 && bendT - dt <= 1) mind(0.7, on, () => rough >= 1.4 && remark(BEND, on)); } else if (side < 2) bendT = 0;
       for (let i = cries.length - 1; i >= 0; i--) {

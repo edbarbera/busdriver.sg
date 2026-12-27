@@ -10,8 +10,8 @@ import type { Bus, Game } from './api';
 
 /** Where the engine has nothing left, m/s. With the wind against her she tops out near 100 km/h; in the night race near 118. */
 const TOP = 160 / 3.6;
-/** m/s2 at the first metre: 50 km/h in 9 s, or in 4 s in the night race. */
-const PULL = 2.2, PULL_RACE = 3.15;
+/** m/s2 at the first metre: 50 km/h in 5 s, or in 4 s in the night race. */
+const PULL = 3.3, PULL_RACE = 3.15;
 /** Sideways m/s2: what a held key asks for, what it grows to after a second, and what the full wheel gives. Riders sway up to about 2.5 and complain over 3. */
 const SOFT = 2.2, MORE = 3, FULL = 3.4, LOCK = 0.74 /* the front wheels turn no further, rad */;
 /** km/h at which each gear begins. */
@@ -42,7 +42,7 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
     return n;
   }
   function update(dt: number) {
-    const race = !!g.jobs?.closed, S = b.spec, inp = g.input, driving = g.mode === 'drive' && !b.hold, L = S.wheelbase, doorsShut = b.doorF < 0.05 && b.doorR < 0.05; bumpCool -= dt; kerbCool -= dt;
+    const race = !!g.jobs?.closed, S = b.spec, inp = g.input, driving = g.mode === 'drive' && !b.hold, L = S.wheelbase, away = b.doorsWant ? 0.05 : 0.4 /* she rolls while the leaves meet */, doorsShut = b.doorF < away && b.doorR < away; bumpCool -= dt; kerbCool -= dt;
     // ---- controls
     let thr = driving ? inp.throttle : 0, brk = driving ? inp.brake : 1; if (!doorsShut) { if (thr > 0.3 && b.speed < 0.3) b.stuck = 0; thr = 0; brk = Math.max(brk, 0.6); }
     const v = b.speed, av = Math.abs(v), kmh = av * 3.6;
@@ -52,14 +52,14 @@ export function createBus(g: Game, q: Quality, kind: BusKind): Driven {
     if (thr > 0) { if (v < -0.2) a += 3.5 * thr; else { a += thr * (race ? PULL_RACE : PULL) * (shiftT > 0 ? (race ? 0.2 : 0.55) : 1) * Math.max(0, 1 - Math.pow(Math.max(0, v) / TOP, 1.7)) * (S.mass > 15000 ? 0.94 : 1) + b.push * thr; } }
     // brakes. The helper of a modern bus: a foot on the pedal and too little room for an ordinary stop, and she brakes as hard as it takes
     const hand = inp.handbrake && driving, full = 5.6 + clamp((av - 14) * 0.09, 0, 1.3), tight = driving && !race && v > 2 && (brk > 0.12 || hand) ? need(v) : 0; aid = damp(aid, tight > 2.6 ? Math.min(1, (tight * 1.12) / full) : 0, 12, dt); if (aid > 0.05 && brk > 0.12) brk = Math.max(brk, aid);
-    if (brk > 0 || hand) { let d = Math.min(brk * full + (hand ? (race ? 6.5 : 5) : 0), race ? 14 : 7.2); if (brk < 0.65 && !hand) d *= 0.35 + 0.65 * clamp(av / 1.6, 0, 1); /* the last metre: easing off, so nobody nods */ a -= Math.sign(v) * d * (g.env.wet > 0.5 ? 0.85 : 1); }
+    if (brk > 0 || hand) { let d = Math.min(brk * full + (hand ? (race ? 6.5 : 5) : 0), race ? 14 : 7.2); if (brk < 0.65 && !hand) d *= 0.45 + 0.55 * clamp(av / 1.2, 0, 1); /* the last half metre: easing off, so nobody nods */ a -= Math.sign(v) * d * (g.env.wet > 0.5 ? 0.85 : 1); }
     a -= Math.sign(v) * (0.22 + 0.0012 * v * v + (thr < 0.05 && av > 1 ? 0.45 : 0)); a -= Math.sin(slopeP) * (thr > 0.05 && slopeP > 0 && !race ? 4.4 : 7) /* the low gear: a softer engine must still get up every ramp and deck */;
     const surf = g.world.surface(b.x, b.z, b.y); if (surf === 'grass') a -= Math.sign(v) * Math.min(av, 3) * 0.32;
     { const B = g.world.bounds, sh = Math.sin(b.heading), ch = Math.cos(b.heading), n = S.wheelbase / 2 + S.frontOverhang; b.rim = Math.max(0, Math.min(Math.abs(sh) < 0.15 ? 1e9 : (sh > 0 ? B.maxX - b.x : b.x - B.minX) / Math.abs(sh), Math.abs(ch) < 0.15 ? 1e9 : (ch > 0 ? B.maxZ - b.z : b.z - B.minZ) / Math.abs(ch)) - n - RIM - 0.4); if (b.rim < 90) { const to = b.rim + n + RIM + 0.4; if (g.world.beyond(b.x, b.z) || g.world.beyond(b.x + sh * to, b.z + ch * to)) b.rim = Infinity; } if (v > 0.3 && b.rim < 70) { const need = (v * v) / (2 * Math.max(0.25, b.rim - 0.5)); if (need > 2.4 || b.rim < 0.8) a = Math.min(a, -Math.max(3.5, Math.min(9, need * 1.05))); } } // she stops by herself before the gate
     let nv = v + a * dt; if (brk > 0 || inp.handbrake || thr < 0.05) if (v !== 0 && Math.sign(nv) !== Math.sign(v) && revHold === 0) nv = 0; if (av < 0.05 && thr < 0.05 && revHold < 0.28) nv = 0; b.speed = nv;
     // ---- steering: everything at walking pace, calm at speed. The wheels follow the hand at once; what is slow about a bus is her length
     const lock = (lat: number) => Math.min(LOCK, Math.atan((L * lat) / Math.max(1, nv * nv))), maxA = lock(FULL), want = (driving ? -inp.steer : 0) * maxA; // input: + = right; wheels: + = left
-    inp.feel.steer = race ? 1 : lock(SOFT) / maxA; inp.feel.more = race ? 1 : lock(MORE) / maxA; inp.feel.brake = race ? 1 : 0.29 /* with the drag about 2.4 m/s2 */;
+    inp.feel.steer = race ? 1 : lock(SOFT) / maxA; inp.feel.more = race ? 1 : lock(MORE) / maxA; inp.feel.brake = race ? 1 : 0.52 /* with the drag about 3.7 m/s2: just under what the riders call firm */;
     const rate = want * steerIn < 0 || Math.abs(want) < Math.abs(steerIn) ? 2.8 : 1.7; steerIn += clamp(want - steerIn, -rate * dt, rate * dt); b.steer = clamp(steerIn, -maxA - 0.05, maxA + 0.05);
     const yaw = (nv * Math.tan(b.steer)) / L; b.yaw = damp(b.yaw, yaw, 24, dt); b.slide = damp(b.slide, 0, 2.6, dt);
     // rear axle follows the heading, the middle swings

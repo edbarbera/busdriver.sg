@@ -80,9 +80,9 @@ export function createInput(root: HTMLElement): Input {
       if (pad.active && drive) me.steer = damp(me.steer, pad.lx, 14, dt); else if (me.device === 'touch' && drive) me.steer = damp(me.steer, touch.steer, 18, dt);
       else { const to = F.steer + (F.more - F.steer) * clamp((turnT - 1) / 0.8, 0, 1), out = want !== 0 && want * me.steer >= 0; me.steer = ease(me.steer, want * to, out ? 3 : 12, out ? 1.6 * to : 0.3, dt); }
       const go = drive ? U : 0, st = drive && (D || (touch.stop > 0 && touch.stop >= stopWas)); stopWas = touch.stop;
-      me.throttle = drive ? Math.max(toward(me.throttle, go, dt * (go ? 2 : 5)) * (pad.active || me.device === 'touch' ? 0 : 1), pad.rt, touch.go) : 0;
+      me.throttle = drive ? Math.max(toward(me.throttle, go, dt * (go ? 4.5 : 7)) * (pad.active || me.device === 'touch' ? 0 : 1), pad.rt, touch.go) : 0;
       // the brake: bites softly, builds to an ordinary stop and stays there; whoever keeps standing on it gets more and more
-      footT = st ? footT + dt : 0; const quick = F.brake > 0.9 ? 3 : 1; foot = st ? (foot < F.brake ? Math.min(F.brake, foot + dt * quick * (foot < 0.14 ? 0.8 : 0.45)) : footT > 2.6 ? Math.min(1, foot + dt * (footT > 6 ? 0.25 : 0.06)) : foot) : toward(foot, 0, dt * 5);
+      footT = st ? footT + dt : 0; const quick = F.brake > 0.9 ? 3 : 1; foot = st ? (foot < F.brake ? Math.min(F.brake, foot + dt * quick * (foot < 0.2 ? 2 : 1.1)) : footT > 2.6 ? Math.min(1, foot + dt * (footT > 6 ? 0.25 : 0.06)) : foot) : toward(foot, 0, dt * 5);
       me.brake = drive ? Math.max(foot, Math.pow(pad.lt, 1.4)) : 0;
       me.handbrake = drive && (down.has('Space') || pad.b);
       let x = walk ? R - L + pad.lx + touch.moveX : 0, y = walk ? U - D - pad.ly + touch.moveY : 0; const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }

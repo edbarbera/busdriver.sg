@@ -64,7 +64,7 @@ export function createShift(g: Game): Shift {
     const b = g.bus, v = Math.abs(b.speed), brake = -b.acc * Math.sign(b.speed || 1), lat = Math.abs(b.lat);
     fidget += ((Math.abs(b.acc - accWas) + Math.abs(b.lat - latWas)) / Math.max(dt, 1e-3) - fidget) * (1 - Math.exp(-dt / 1.5)); accWas = b.acc; latWas = b.lat;
     // What a held key does is free: a stop with the pedal, a corner with the wheel. It costs to brake harder or bend sharper than that, and to stab at pedals and wheel without end.
-    const hb = Math.max(0, brake - 3), hl = v > 4 ? Math.max(0, lat - 2.6) : 0, hard = 0.008 * hb + 0.003 * hb * hb, turn = 0.018 * hl + 0.03 * hl * hl, n = hard + turn + 0.004 * Math.max(0, fidget - 5);
+    const hb = Math.max(0, brake - 3.8), hl = v > 4 ? Math.max(0, lat - 2.6) : 0, hard = 0.008 * hb + 0.003 * hb * hb, turn = 0.018 * hl + 0.03 * hl * hl, n = hard + turn + 0.004 * Math.max(0, fidget - 5);
     if (n > 0) { spill(n * dt); ripple.brake += hard * dt; ripple.turn += turn * dt; } else { if (ripple.brake > tally.brakeBy) { tally.brakeBy = ripple.brake; tally.brakeAt = here(); } if (ripple.turn > tally.turnBy) { tally.turnBy = ripple.turn; tally.turnAt = here(); } ripple.brake *= 1 - dt * 2; ripple.turn *= 1 - dt * 2; }
     if (slosh > 0.035 || (slosh > 0.004 && n === 0)) { self.comfort = Math.max(0, self.comfort - slosh); slosh = 0; }
     const top = 1 - 0.15 * clamp((self.late - tardy()) / 240, 0, 1); // nobody is at ease on a late bus, but it costs little
