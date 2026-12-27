@@ -46,7 +46,7 @@ export interface Menus {
 
 const OWN: Record<ShopKind, keyof Pick<SaveData, 'buses' | 'liveries' | 'horns' | 'ornaments'>> = { bus: 'buses', livery: 'liveries', horn: 'horns', ornament: 'ornaments' };
 const TABS: [ShopKind, string][] = [['bus', 'Buses'], ['livery', 'Liveries'], ['horn', 'Horns'], ['ornament', 'Dashboard']];
-const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Handbrake, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['N', 'Skip a wait on duty'], ['G', 'Duty: radio to control'], ['T', 'Duty: announcement'], ['V', 'Duty: wipers'], ['B', 'Duty: aircon'], ['Esc', 'Pause']];
+const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Brake hard, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['N', 'Skip a wait on duty'], ['G', 'Duty: radio to control'], ['T', 'Duty: announcement'], ['V', 'Duty: wipers'], ['B', 'Duty: aircon'], ['Esc', 'Pause']];
 const DUTY: Record<DutyKind, { name: string; text: string; /** Rough sign-on and sign-off, until the game hands over its plans. */ rough: [number, number] }> = {
   short: { name: 'Short duty', text: 'Two trips late in the evening. The second one is the last bus.', rough: [79800, 88200] },
   early: { name: 'Early duty', text: 'The first bus of the day, then the morning peak. Home for lunch.', rough: [19800, 49500] },
