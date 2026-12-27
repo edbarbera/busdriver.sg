@@ -5,21 +5,25 @@
 //
 //   setData(d: MenuData)
 //   title({ save, onContinue, onRoute, onFree, next? })          next = the route behind "Start shift"; default: the first one without stars. A row of all services lets the player take another
+//                                                                onDuty + duties? (the real plans) = the entry "Duty on 121"; going.duty = the shift put away is a duty
 //   routes({ onBack? })                                          picks call MenuData.onRoute (or title's onRoute when opened from there)
 //   results(result, route, next, again)                          ShiftResult.onTime and .comfort are 0..1, .time in seconds
 //   pause({ onResume, onRestart?, onRoute, onQuit, note? })               note = one line under the heading, e.g. the current objective
+//                                                                duty: { onSignOff, skip?, onSkip? } makes it the pause of a duty: no restart, no other route, onQuit keeps the duty
+//   report(r, done)                                              the duty sheet after sign-off. done = its one button, and Esc
 //   album({ onBack? })  depot({ onBack? })  settings({ onBack? })
 //   loading(p, tip)                                              p 0..1; call it as often as you like
 // Buying: the menu checks the price against save.money, calls onBuy(item); the game changes the save; the screen redraws itself.
 import './theme.css';
 import './menus.css';
 import type { BusKind, BusStop, EventBus, RouteDef, SaveData, ShiftResult } from '../core/types';
-import type { DutyKind, DutyReport } from '../game/duty/api';
+import { DUTY_ROUTE, TOLERANCE, type DutyKind, type DutyPlan, type DutyReport } from '../game/duty/api';
 import type { Action, Input, Nav } from '../core/input';
 import { clamp } from '../core/shared';
-import { calm, esc, h, mmss, money, stopName } from './dom';
+import { calm, esc, h, hhmm, mmss, money, stopName } from './dom';
 import { busSide, ICON, picture, STAR, stars, type IconName } from './icons';
 import { led, ledReady } from './led';
+import { OFFENCE } from './hud';
 
 export interface AlbumItem { id: string; name: string; text: string; icon?: string /* see picture() in icons.ts */; hint?: string /* shown until found */ }
 export interface AlbumSet { id: string /* key in save.collected */; name: string; line?: string; items: AlbumItem[] }
@@ -29,8 +33,8 @@ export interface MenuData {
   save: SaveData; routes: RouteDef[]; stops: BusStop[]; sets: AlbumSet[]; /** Newest first. */ photos?: readonly { url: string; title: string; note: string; stars: number }[]; shop: ShopItem[];
   onRoute(id: string): void; onBuy(i: ShopItem): void; onEquip(i: ShopItem): void; onTry?(i: ShopItem): void; onSettings(s: SaveData['settings']): void;
 }
-export interface TitleOptions { save: SaveData; onContinue(): void; onRoute(id: string): void; onFree(): void; /** Start a duty on 121. */ onDuty?(kind: DutyKind): void; /** The night race: shut until the first shift is done, new until it has been raced. */ race?: 'shut' | 'new' | 'open'; onRace?(): void; /** A service was touched: show it. */ onPick?(id: string): void; /** The service in the picture behind the menu. */ now?(): RouteDef | null; next?: RouteDef; /** a shift that was put away half way */ going?: { route: RouteDef; stop: string } }
-export interface PauseOptions { /** What the restart button says, when it is not a route. */ again?: string; onResume(): void; onRestart?(): void; onRoute(id: string): void; onQuit(): void; note?: string; /** The captain is on foot. */ walk?: boolean }
+export interface TitleOptions { save: SaveData; onContinue(): void; onRoute(id: string): void; onFree(): void; /** Start a duty on 121. */ onDuty?(kind: DutyKind): void; /** What the duties are made of. Without it the screen shows rough times. */ duties?: readonly DutyPlan[]; /** The night race: shut until the first shift is done, new until it has been raced. */ race?: 'shut' | 'new' | 'open'; onRace?(): void; /** A service was touched: show it. */ onPick?(id: string): void; /** The service in the picture behind the menu. */ now?(): RouteDef | null; next?: RouteDef; /** a shift that was put away half way */ going?: { route: RouteDef; stop: string /* '' = not on the way to one */; /** It is a duty, of this kind. */ duty?: DutyKind } }
+export interface PauseOptions { /** What the restart button says, when it is not a route. */ again?: string; onResume(): void; onRestart?(): void; onRoute(id: string): void; onQuit(): void; note?: string; /** The captain is on foot. */ walk?: boolean; /** In a duty. skip and onSkip: DutyHud.skip and Duty.skip, for players with a gamepad. */ duty?: { onSignOff(): void; skip?: string | null; onSkip?(): void } }
 export interface Menus {
   setData(d: MenuData): void;
   /** The picture behind the title went on to this service. */ tour(r: RouteDef): void; /** Hands are on the menu: leave it as it is. */ readonly busy: boolean;
@@ -42,7 +46,14 @@ export interface Menus {
 
 const OWN: Record<ShopKind, keyof Pick<SaveData, 'buses' | 'liveries' | 'horns' | 'ornaments'>> = { bus: 'buses', livery: 'liveries', horn: 'horns', ornament: 'ornaments' };
 const TABS: [ShopKind, string][] = [['bus', 'Buses'], ['livery', 'Liveries'], ['horn', 'Horns'], ['ornament', 'Dashboard']];
-const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Handbrake, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['Esc', 'Pause']];
+const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Handbrake, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['N', 'Skip a wait on duty'], ['Esc', 'Pause']];
+const DUTY: Record<DutyKind, { name: string; text: string; /** Rough sign-on and sign-off, until the game hands over its plans. */ rough: [number, number] }> = {
+  short: { name: 'Short duty', text: 'Two trips late in the evening. The second one is the last bus.', rough: [78300, 88200] },
+  early: { name: 'Early duty', text: 'The first bus of the day, then the morning peak. Home for lunch.', rough: [19200, 48600] },
+  late: { name: 'Late duty', text: 'Evening peak, a meal break, and on until the last bus.', rough: [56700, 88200] },
+};
+/** A length of time to plan with, to the quarter of an hour. */
+const about = (s: number) => { const q = Math.max(1, Math.round(s / 900)), H = q >> 2, m = (q & 3) * 15; return [H ? `${H} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' '); };
 const pct = (v: number) => Math.round((v > 1.001 ? v / 100 : v) * 100) + '%';
 const tile = (r: RouteDef) => `<b class="ns-tile" style="--c:${esc(r.colour)}"><span>${esc(r.service)}</span></b>`;
 
@@ -54,7 +65,7 @@ const CREDITS = `<p>Streets, stops, buildings and trees come from <a href="https
 <p>Inspired by <a href="https://bikenyc.netlify.app/" target="_blank" rel="noopener">BikeNYC</a>.</p>`;
 export function createMenus(root: HTMLElement, events: EventBus, input: Input): Menus {
   const el = h('div', 'ns ns-menus'); el.hidden = true; root.appendChild(el);
-  let open: string | null = null, screen: HTMLElement | null = null, data: MenuData | null = null, back: (() => void) | null = null, onAny: (() => boolean) | null = null, stopAnim: (() => void) | null = null, pick: ((id: string) => void) | null = null;
+  let open: string | null = null, screen: HTMLElement | null = null, data: MenuData | null = null, back: (() => void) | null = null, onAny: ((k: Action | Nav) => boolean) | null = null, stopAnim: (() => void) | null = null, pick: ((id: string) => void) | null = null;
 
   el.addEventListener('click', (e) => { if ((e.target as Element).closest('button')) events.emit('ui:click', {}); });
 
@@ -70,7 +81,7 @@ export function createMenus(root: HTMLElement, events: EventBus, input: Input): 
   }
   const focus = () => { const f = screen?.querySelector<HTMLElement>('[data-first]') ?? items()[0]; if (f && input.device !== 'touch') f.focus({ preventScroll: true }); };
   function onKey(k: Action | Nav) {
-    if (onAny?.()) return;
+    if (onAny?.(k)) return;
     if (k === 'up' || k === 'down' || k === 'left' || k === 'right') move(k);
     else if (k === 'ok') { const a = document.activeElement; if (a instanceof HTMLElement && screen?.contains(a)) a.click(); else focus(); }
     else if (k === 'back' || k === 'pause') back?.();
@@ -98,21 +109,29 @@ export function createMenus(root: HTMLElement, events: EventBus, input: Input): 
   let turn: ((r: RouteDef) => void) | null = null, over = false, touched = 0; for (const t of ['pointerdown', 'pointermove', 'keydown'] as const) addEventListener(t, (e) => { if (t !== 'pointermove') touched = performance.now(); else over = (e as PointerEvent).pointerType === 'mouse' && !!(e.target as Element).closest?.('.foot'); }, { passive: true });
   function title(o: TitleOptions) {
     if (o !== lastTitle) chosen = null; lastTitle = o; if (data) data.save = o.save; pick = o.onRoute; const n = o.going?.route ?? o.next ?? defNext(), film = o.now?.() ?? n, first = chosen ?? n;
-    const go = (r?: RouteDef) => { const half = o.going && (!r || r === o.going.route); return `${r ? tile(r) : ''}<span class="tx"><b>${half ? 'Continue shift' : 'Start shift'}</b>${half ? `<small>Next stop ${esc(stopName(o.going!.stop))}</small>` : r ? `<small>${esc(stopName(r.from))} to ${esc(stopName(r.to))}</small>` : ''}</span><svg class="ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7.5 8.5h-4.7V22H9.2V10.5H4.5z" fill="currentColor"/></svg>`; };
+    const go = (r?: RouteDef) => { const half = o.going && (!r || r === o.going.route), on = half ? o.going!.duty : undefined; return `${r ? tile(r) : ''}<span class="tx"><b>${on ? 'Continue duty' : half ? 'Continue shift' : 'Start shift'}</b>${on && !o.going!.stop ? `<small>${DUTY[on].name}</small>` : half ? `<small>Next stop ${esc(stopName(o.going!.stop))}</small>` : r ? `<small>${esc(stopName(r.from))} to ${esc(stopName(r.to))}</small>` : ''}</span><svg class="ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7.5 8.5h-4.7V22H9.2V10.5H4.5z" fill="currentColor"/></svg>`; };
     const line = (r?: RouteDef) => (r ? `<b>${esc(r.service)}: ${esc(r.name)}</b><span>${esc(r.blurb)}</span>` : '');
     show('title', 'title', `<div class="blind"></div><div class="foot"><p class="line">${line(film)}${film && film !== first ? `<em>Press ${esc(film.service)} to drive this one</em>` : ''}</p>${data ? `<div class="svcs" role="group" aria-label="Pick a service">${data.routes.map((r) => { const k = data!.save.routes[r.id]?.stars ?? 0; return `<button data-svc="${esc(r.id)}"${r === film ? ' class="on"' : ''} aria-pressed="${r === first}" aria-label="Service ${esc(r.service)}, ${esc(r.name)}, ${k} of 3 stars">${tile(r)}<i style="--k:${k}"></i></button>`; }).join('')}</div>` : ''}<button class="sign start" data-first>${go(first)}</button>
-<nav>${quiet('free', 'wheel', 'Free roam')}${o.race ? `<button class="quiet race" data-go="race" data-race="${o.race}"${o.race === 'shut' ? ' aria-disabled="true"' : ''}>${ICON[o.race === 'shut' ? 'lock' : 'flag']}<span>Night race</span>${o.race === 'new' ? '<em>New</em>' : ''}</button>` : ''}${data ? quiet('routes', 'pin', 'Routes') + quiet('depot', 'door', 'Depot') + quiet('album', 'photo', 'Album') + quiet('settings', 'lights', 'Settings') : ''}</nav>${BY}</div>`, null);
+<nav>${o.onDuty ? quiet('duty', 'duty', `Duty on ${DUTY_ROUTE}`) : ''}${quiet('free', 'wheel', 'Free roam')}${o.race ? `<button class="quiet race" data-go="race" data-race="${o.race}"${o.race === 'shut' ? ' aria-disabled="true"' : ''}>${ICON[o.race === 'shut' ? 'lock' : 'flag']}<span>Night race</span>${o.race === 'new' ? '<em>New</em>' : ''}</button>` : ''}${data ? quiet('routes', 'pin', 'Routes') + quiet('depot', 'door', 'Depot') + quiet('album', 'photo', 'Album') + quiet('settings', 'lights', 'Settings') : ''}</nav>${BY}</div>`, null);
     stopAnim = blind(screen!.querySelector('.blind')!); let sel = first; const start = screen!.querySelector<HTMLElement>('.start')!, text = screen!.querySelector<HTMLElement>('.line')!;
     const plates = (f: (x: HTMLElement) => void) => screen?.querySelectorAll<HTMLElement>('[data-svc]').forEach(f), choose = (r: RouteDef) => { sel = chosen = r; start.innerHTML = go(r); plates((x) => x.setAttribute('aria-pressed', String(x.dataset.svc === r.id))); };
     turn = (r) => { text.innerHTML = line(r) + (r !== sel ? `<em>Press ${esc(r.service)} to drive this one</em>` : ''); plates((x) => x.classList.toggle('on', x.dataset.svc === r.id)); }; // the films go round by themselves, the button never does
     on('[data-svc]', (b) => { const r = data!.routes.find((x) => x.id === b.dataset.svc); if (r) { choose(r); turn!(r); o.onPick?.(r.id); } });
-    on('.start', () => (sel && sel !== n ? o.onRoute(sel.id) : o.onContinue())); on('[data-go]', (b) => { const g = b.dataset.go!, home = { onBack: () => title(o) }; if (g === 'free') o.onFree(); else if (g === 'race') { if (o.race === 'shut') text.innerHTML = '<b>Night race round Marina Bay</b><span>Finish one shift first. Then Auntie Mei puts your name down.</span>'; else o.onRace?.(); } else if (g === 'routes') routes({ ...home, onPick: (id) => { chosen = data?.routes.find((x) => x.id === id) ?? chosen; o.onPick?.(id); } }); else if (g === 'depot') depot(home); else if (g === 'album') album(home); else settings(home); }); focus();
+    on('.start', () => (sel && sel !== n ? o.onRoute(sel.id) : o.onContinue())); on('[data-go]', (b) => { const g = b.dataset.go!, home = { onBack: () => title(o) }; if (g === 'free') o.onFree(); else if (g === 'duty') duties(o); else if (g === 'race') { if (o.race === 'shut') text.innerHTML = '<b>Night race round Marina Bay</b><span>Finish one shift first. Then Auntie Mei puts your name down.</span>'; else o.onRace?.(); } else if (g === 'routes') routes({ ...home, onPick: (id) => { chosen = data?.routes.find((x) => x.id === id) ?? chosen; o.onPick?.(id); } }); else if (g === 'depot') depot(home); else if (g === 'album') album(home); else settings(home); }); focus();
+  }
+
+  // ---- the three duties, as they hang on the board in the depot
+  function duties(o: TitleOptions) {
+    const card = (k: DutyKind) => { const D = DUTY[k], p = o.duties?.find((x) => x.kind === k), [a, b] = p ? [p.signOn, p.signOff] : D.rough, drive = p ? p.trips.reduce((n, t) => n + t.arr - t.dep, 0) + (p.trips.length ? p.trips[0].dep - p.signOn + p.signOff - p.trips[p.trips.length - 1].arr : 0) : 0;
+      return `<button class="duty" data-duty="${k}"${k === 'short' ? ' data-first' : ''}><b class="nm">${D.name}</b><span class="tm">${hhmm(a)}<i>to</i>${hhmm(b)}</span><span class="ab">${p ? `${p.trips.length} ${p.trips.length === 1 ? 'trip' : 'trips'}, about` : 'About'} ${about(b - a)}${drive && b - a - drive > 1200 ? `, or ${about(drive)} without the waiting` : ''}</span><span class="tx">${D.text}</span><span class="go">Sign on</span></button>`; };
+    show('duty', 'duties', `${head(`Duty on ${DUTY_ROUTE}`)}<div class="ns-scroll"><p class="in">${o.going?.duty ? 'You have a duty half done. Signing on again starts a new one instead.' : 'A day at work in real time, from sign-on to sign-off. Quit when you like, your duty is kept.'}</p><div class="cards">${(['short', 'early', 'late'] as const).map(card).join('')}</div></div>`, () => title(o));
+    on('[data-duty]', (b) => o.onDuty!(b.dataset.duty as DutyKind)); focus();
   }
 
   function pause(o: PauseOptions) {
     lastPause = o; pick = o.onRoute; const again = { onBack: () => pause(o) };
-    show('pause', 'pause', `<div class="card"><h1>Paused</h1>${o.note ? `<p>${esc(o.note)}</p>` : ''}<button class="sign" data-first data-a="resume"><span class="tx"><b>${o.walk ? 'Carry on walking' : 'Back to the bus'}</b></span></button><nav>${o.onRestart ? quiet('restart', 'wheel', o.again ?? 'Restart route') : ''}${data ? quiet('routes', 'pin', o.onRestart && !o.again ? 'Change route' : 'Pick a route') + quiet('album', 'photo', 'Album') + quiet('settings', 'lights', 'Settings') : ''}${quiet('quit', 'door', o.onRestart && !o.again ? 'End shift' : 'Main menu')}</nav></div>`, o.onResume);
-    on('[data-a]', () => o.onResume()); on('[data-go]', (b) => { const g = b.dataset.go; if (g === 'restart') o.onRestart!(); else if (g === 'quit') o.onQuit(); else if (g === 'routes') routes(again); else if (g === 'album') album(again); else settings(again); }); focus();
+    show('pause', 'pause', `<div class="card"><h1>Paused</h1>${o.note ? `<p>${esc(o.note)}</p>` : ''}<button class="sign" data-first data-a="resume"><span class="tx"><b>${o.walk ? 'Carry on walking' : 'Back to the bus'}</b></span></button><nav>${o.duty ? `${o.duty.skip && o.duty.onSkip ? quiet('skip', 'duty', esc(o.duty.skip)) : ''}${data ? quiet('album', 'photo', 'Album') + quiet('settings', 'lights', 'Settings') : ''}${quiet('off', 'check', 'Sign off early')}${quiet('quit', 'door', 'Main menu, duty is kept')}</nav></div>` : `${o.onRestart ? quiet('restart', 'wheel', o.again ?? 'Restart route') : ''}${data ? quiet('routes', 'pin', o.onRestart && !o.again ? 'Change route' : 'Pick a route') + quiet('album', 'photo', 'Album') + quiet('settings', 'lights', 'Settings') : ''}${quiet('quit', 'door', o.onRestart && !o.again ? 'End shift' : 'Main menu')}</nav></div>`}`, o.onResume); let sure = false;
+    on('[data-a]', () => o.onResume()); on('[data-go]', (b) => { const g = b.dataset.go; if (g === 'skip') o.duty!.onSkip!(); else if (g === 'off') { if (sure) o.duty!.onSignOff(); else { sure = true; b.dataset.sure = '1'; b.querySelector('span')!.textContent = 'Press again to end the duty'; } } else if (g === 'restart') o.onRestart!(); else if (g === 'quit') o.onQuit(); else if (g === 'routes') routes(again); else if (g === 'album') album(again); else settings(again); }); focus();
   }
 
   // ---- routes: a bus-stop pole with one plate per service
@@ -141,6 +160,28 @@ ${row('Perfect stops', `${r.zai} of ${r.stops}`)}${row('On time', pct(r.onTime))
     if (calm() || seen) finish(); else { t.style.translate = `0 ${-H}px`; timers.push(window.setTimeout(step, 350)); }
     onAny = () => { if (done) return false; finish(); return true; }; feed.addEventListener('pointerdown', finish); stopAnim = () => timers.forEach(clearTimeout);
     on('[data-a]', (b) => (b.dataset.a === 'next' ? next() : b.dataset.a === 'depot' ? depot({ onBack: () => results(r, route, next, again, to, roam, quit, true) }) : b.dataset.a === 'pick' ? routes({ onBack: () => results(r, route, next, again, to, roam, quit, true) }) : b.dataset.a === 'roam' ? roam?.() : again())); focus();
+  }
+
+  // ---- the end of a duty: the sheet that goes in the file. Plain figures, no stars
+  function report(r: DutyReport, done: () => void) {
+    const t = r.totals, n = (v: number) => (Number.isFinite(v) ? v : 0), cents = (v: number) => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + n(b), 0), ran = r.plan.trips.filter((x) => x.left !== undefined), whole = ran.filter((x) => x.came !== undefined), punctual = whole.filter((x) => x.came! - x.arr <= TOLERANCE.late).length;
+    const row = (a: string, b: string, bad = false) => `<div class="ln"><span>${a}</span><i></i><b${bad ? ' class="bad"' : ''}>${b}</b></div>`, part = (name: string, html: string) => `<section><h2>${name}</h2>${html}</section>`, share = (a: number, b: number, none: string) => (n(b) > 0 ? `${n(a)} of ${n(b)}, ${Math.round((n(a) / b) * 100)}%` : none);
+    /** The sheet shows whole minutes, so the difference is between those. */
+    const real = (at: number | undefined, plan: number, none: string) => { if (at === undefined) return `<td class="nil" colspan="2">${none}</td>`; const d = Math.floor(at / 60) - Math.floor(plan / 60), off = at - plan; return `<td>${hhmm(at)}</td><td class="d${off > TOLERANCE.late ? ' bad' : ''}">${d ? (d > 0 ? '+' : '-') + Math.abs(d) : ''}</td>`; };
+    const log = (o: Record<string, number>, name: (k: string) => string, none: string) => { const l = Object.entries(o).filter(([, v]) => n(v) > 0).sort((a, b) => b[1] - a[1]); return l.length ? l.map(([k, v]) => row(esc(name(k)), String(v), true)).join('') : `<p>${none}</p>`; };
+    const by = new Map<string, number>(); for (const s of t.missed) by.set(stopName(s), (by.get(stopName(s)) ?? 0) + 1); const gone = [...by].map(([s, k]) => esc(s) + (k > 1 ? ` (${k} times)` : '')), few = gone.slice(0, 12), rest = gone.length - few.length;
+    const trouble = sum(t.complaints) + sum(t.offences) + n(t.bumps) + t.missed.length, all = whole.length === r.plan.trips.length, word = !ran.length ? 'The bus says thank you for the rest.' : !all ? 'Control found somebody for the rest. They were asleep.' : !trouble ? 'Nothing to report. Control read it twice.' : trouble > 12 ? 'Control would like a word. Bring kopi.' : 'The bus came back with all its wheels.';
+    const S = show('report', 'report', `<div class="feed ns-scroll"><article class="dsheet"><header>${tile(r.route)}<div><h1>Duty sheet</h1><p>BAS LAH, ${DUTY[r.plan.kind].name.toLowerCase()}</p></div></header>
+<div class="when">${row('Signed on', hhmm(r.signedOn))}${row('Signed off', hhmm(r.signedOff))}${row('Time on duty', ((m) => `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`)(Math.round(Math.max(0, n(r.signedOff - r.signedOn)) / 60)))}</div>
+<div class="cols2"><div>${part('Trips', r.plan.trips.length ? `<table><thead><tr><th></th><th>Out</th><th>Real</th><th></th><th>Back</th><th>Real</th><th></th></tr></thead><tbody>${r.plan.trips.map((x, i) => `<tr><th>${i + 1}</th><td class="pl">${hhmm(x.dep)}</td>${real(x.left, x.dep, 'not run')}<td class="pl">${hhmm(x.arr)}</td>${real(x.came, x.arr, x.left === undefined ? '' : 'cut short')}</tr>`).join('')}</tbody></table>` : '<p>No trips on this duty</p>')}
+${part('Timekeeping', row('Trips run', `${whole.length} of ${r.plan.trips.length}`) + row('Left on time', share(t.onTime, t.departures, 'None')) + row('Back on time', share(punctual, whole.length, 'None')))}
+${part('Stops', row('Served', String(n(t.served))) + row('Passed, nobody there', String(n(t.passed))) + row('Missed', String(t.missed.length), t.missed.length > 0) + (few.length ? `<p class="names">${few.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}</p>` : ''))}</div>
+<div>${part('Passengers', row('Carried', n(t.pax).toLocaleString('en-SG')) + row('Comfort', n(t.comfortT) > 0 ? pct(clamp(n(t.comfort) / t.comfortT, 0, 1)) : 'Not measured') + row('Distance', `${(n(t.metres) / 1000).toFixed(1)} km`))}
+${part('Complaints', log(t.complaints, (k) => k, 'No complaints'))}${part('Offences and damage', log(t.offences, (k) => OFFENCE[k as keyof typeof OFFENCE] ?? k, 'No offences') + (n(t.bumps) ? row('Bumps', String(t.bumps), true) : '<p>No bumps</p>'))}
+${part('Pay', row('Pay', cents(n(t.pay))) + row('Fines', n(t.fines) ? cents(-t.fines) : 'None', n(t.fines) > 0) + `<div class="ln keep"><span>You keep</span><i></i><b>${cents(n(t.pay) - n(t.fines))}</b></div>`)}</div></div><p class="word">${word}</p></article></div>
+<div class="acts"><button class="sign" data-first><span class="tx"><b>Hand it in</b></span></button></div>`, done);
+    const feed = S.querySelector<HTMLElement>('.feed')!; onAny = (k) => { if (k !== 'up' && k !== 'down') return false; feed.scrollBy({ top: (k === 'up' ? -0.4 : 0.4) * feed.clientHeight, behavior: calm() ? 'auto' : 'smooth' }); return true; }; // one button only: the arrows read the sheet
+    on('.sign', done); focus();
   }
 
   // ---- album: a stamp album, and the player's own photos
@@ -181,5 +222,5 @@ ${row('Perfect stops', `${r.zai} of ${r.stops}`)}${row('On time', pct(r.onTime))
     const S = screen!; p = clamp(p, 0, 1); S.querySelector<HTMLElement>('.lmap')!.style.setProperty('--p', String(p)); S.querySelector('.lmap')!.setAttribute('aria-valuenow', String(Math.round(p * 100))); S.querySelectorAll('.lmap i').forEach((b, i) => b.toggleAttribute('data-on', p >= i / (BEADS - 1) - 0.001)); const t = S.querySelector('p')!; if (t.textContent !== tip) t.textContent = tip;
   }
 
-  return { setData(d) { data = d; if (open === 'title' && lastTitle) title(lastTitle); else if (open === 'pause' && lastPause) pause(lastPause); }, title, report(_r, done) { done(); }, tour(r) { if (open === 'title') turn?.(r); }, get busy() { return open !== 'title' || over || performance.now() - touched < 6000; }, routes, results, pause, album, depot, settings, loading, hide, get open() { return open; } };
+  return { setData(d) { data = d; if (open === 'title' && lastTitle) title(lastTitle); else if (open === 'pause' && lastPause) pause(lastPause); }, title, report, tour(r) { if (open === 'title') turn?.(r); }, get busy() { return open !== 'title' || over || performance.now() - touched < 6000; }, routes, results, pause, album, depot, settings, loading, hide, get open() { return open; } };
 }

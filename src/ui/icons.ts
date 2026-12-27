@@ -18,6 +18,7 @@ export const ICON = {
   photo: line('<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2.5h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.5"/>'),
   jump: line('<path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 20h14"/>'),
   more: line('<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3.5"/>'),
+  /** A time card clock. */ duty: line('<circle cx="12" cy="12" r="9"/><path d="M12 7v5.3l3.6 2.2"/>'),
   run: line('<circle cx="14.5" cy="4.5" r="1.8"/><path d="M8 9.5l4-2 3 2 1.5 2.5H20M12 7.5l-1.5 5.5 3.5 2.5-1 5M10.5 13L8 16.5H4"/>'),
   stick: line('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/>'),
   wheel: line('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M3.5 11h6M14.5 11h6M12 14.5V21"/>'),

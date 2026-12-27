@@ -13,6 +13,8 @@ export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 export const money = (n: number) => (n < 0 ? '-$' : '$') + (Math.abs(n) % 1 > 0.004 ? Math.abs(n).toFixed(2) : Math.abs(Math.round(n)).toLocaleString('en-SG'));
 export const metres = (m: number) => m < 9.95 ? Math.max(0, m).toFixed(1) + ' m' : m < 995 ? Math.round(m / (m < 100 ? 1 : 10)) * (m < 100 ? 1 : 10) + ' m' : (m / 1000).toFixed(1) + ' km';
 export const clock = (hour: number) => { const t = Math.floor(((hour % 24) + 24) % 24 * 60 + 1e-6), hh = Math.floor(t / 60); return `${hh % 12 || 12}:${String(t % 60).padStart(2, '0')} ${hh < 12 ? 'am' : 'pm'}`; };
+/** 24 hour time from seconds since midnight. A duty runs past midnight: 87000 is 00:10. */
+export const hhmm = (s: number) => { if (!Number.isFinite(s)) return '--:--'; const m = Math.floor((((s % 86400) + 86400) % 86400) / 60 + 1e-6) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 export const mmss = (s: number) => { s = Math.round(Math.abs(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 /** Stop names the way the pole plates shorten them: Opp Somerset Stn. Room is short everywhere they appear. */
 export const stopName = (s: string) => s.replace(/^((?:Opp|Aft|Bef) )?([^/]{6,})\/.*$/, '$1$2').replace(/ Exit \w+$/, '').replace(/\bKandang Kerbau Women & Children Hospital\b/, 'KK Hosp').replace(/\bSingapore General Hospital\b/, 'SGH').replace(/\bStation\b/, 'Stn').replace(/\bHospital\b/, 'Hosp').replace(/\bBlock\b/, 'Blk').replace(/\bSecondary School\b/, 'Sec Sch').replace(/\bInterchange\b/, 'Int').replace(/\bTerminal\b/, 'Ter').replace(/\bCentre\b/, 'Ctr');

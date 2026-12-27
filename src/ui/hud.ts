@@ -4,12 +4,17 @@
 // offence, thunder, bus:bump, ui:open. The game must not call toast() for those again.
 // Signs it expects: route.zone.along < 0 = bus still short of the mark, > 0 = rolled past; zone.across > 0 = too far from the kerb;
 // zone.angle = bus heading minus stop heading; arrow.angle > 0 = to the right of where the camera looks.
+//
+// While s.duty is set: 24 hour duty clock and trip in the corner, no points, money or grades. Stage 'trip' keeps the route strip; every other stage has the
+// duty board in its place with DutyHud.line, the one thing to do. In a trip the line shows under the strip, unless it only repeats the next stop ("Drive to ...").
+// DutyHud.skip shows a button (key N; a pad does it from the pause menu) that calls configure({ onSkip }).
 import './theme.css';
 import './hud.css';
 import type { EventBus, GameEvents, HudState, SpeakerKind, World } from '../core/types';
 import type { Input } from '../core/input';
+import { DUTY_ROUTE, type DutyHud, type DutyStage } from '../game/duty/api';
 import { clamp } from '../core/shared';
-import { clock, css, esc, flag, h, metres, mmss, money, replay, text, stopName } from './dom';
+import { clock, css, esc, flag, h, hhmm, metres, mmss, money, replay, text, stopName } from './dom';
 import { face, ICON, KOPI, MEI, type IconName, stars } from './icons';
 import { KEY_ACTION } from './touch';
 import { createFullMap, createMini, Directory, type Blip, type Cover } from './map';
@@ -34,7 +39,7 @@ export interface Hud {
   setGround(c: Cover): void;
   /** Big street directory. Also opens by M or a tap on the round map, and emits ui:open / ui:close { panel: 'map' }. */
   map(open: boolean): void; readonly mapOpen: boolean;
-  configure(o: { subtitles?: boolean }): void;
+  configure(o: { subtitles?: boolean; /** The skip button of a duty was pressed. */ onSkip?(): void }): void;
 }
 
 const WHO: Record<SpeakerKind, [string, string]> = {
@@ -42,7 +47,12 @@ const WHO: Record<SpeakerKind, [string, string]> = {
   office_m: ['Office guy', '#c4d3de'], office_f: ['Office lady', '#d9c9f2'], tourist: ['Tourist', '#8fe6dc'], rider: ['Delivery rider', '#9be8c0'], boss: ['Auntie Mei', '#7fe0cf'], announcer: ['Bus', '#ffc45c'], police: ['Traffic police', '#8fb7ff'], dj: ['Radio', '#ffd257'], ahboy: ['Ah Boy', '#ffe08a'],
 };
 const GRADE: Record<string, [string, string]> = { zai: ['Zai!', 'Perfect stop'], steady: ['Steady', 'Good stop'], can: ['Can lah', 'A bit off'], anyhow: ['Anyhow', 'Very far off'] };
-const OFFENCE: Record<GameEvents['offence']['kind'], string> = { redlight: 'Beat the red light', speeding: 'Speeding', crash: 'Crash', wrongway: 'Wrong side of the road', pavement: 'Driving on the pavement', knockperson: 'Knocked someone down', 'ran-stop': 'Drove past a passenger' };
+export const OFFENCE: Record<GameEvents['offence']['kind'], string> = { redlight: 'Beat the red light', speeding: 'Speeding', crash: 'Crash', wrongway: 'Wrong side of the road', pavement: 'Driving on the pavement', knockperson: 'Knocked someone down', 'ran-stop': 'Drove past a passenger' };
+export const STAGE: Record<DutyStage, string> = { signon: 'Sign on', check: 'Walkaround check', runout: 'Off service', layover: 'Layover', trip: 'In service', break: 'Meal break', runin: 'Off service', park: 'Back in the yard', signoff: 'Sign off' };
+/** What DutyHud.due is, in each stage. */
+const DUE: Record<DutyStage, string> = { signon: 'due', check: 'departs', runout: 'departs', layover: 'departs', trip: 'due', break: 'ends', runin: 'due', park: 'due', signoff: 'due' };
+/** Seconds before a time that matters when the countdown starts. */
+const CLOSE = 600;
 const PADKEY: Record<string, string> = { door: 'A', use: 'X', camera: 'Y', horn: 'L3', indL: 'LB', indR: 'RB', map: 'View', pause: 'Menu', lights: '↑', kneel: '↓', radio: '→', photo: 'R3', jump: 'A' };
 const TOUCHKEY: Record<string, IconName> = { cam: 'camera', off: 'use', drag: 'look', go: 'pin' };
 
@@ -59,8 +69,9 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const el = h('div', 'ns ns-hud', `
 <div class="fx"></div><div class="bubbles"></div>
 <section class="top"><div class="strip" hidden><b class="ns-tile"><span></span></b><div class="mid"><div class="line1"><span class="nx">Next</span><span class="name"></span><span class="dist"></span></div><div class="rail"><div class="track"><i class="base"></i><i class="done"></i><i class="bus">${ICON.bus}</i></div></div></div><span class="late"><b></b><small></small></span></div>
-<div class="lamp" aria-live="polite">Bus stopping</div><div class="objective"><span class="t"></span><small></small></div><div class="stamp"><b></b><small></small></div></section>
-<section class="tr"><div class="purse rv"><span class="clock"></span><b class="cash"></b></div><div class="mood rv" role="img"><span class="faces">${[0, 1, 2, 3, 4].map((i) => `<i>${face(i)}</i>`).join('')}</span><small class="why"></small></div><div class="deltas"></div><div class="toasts" aria-live="polite"></div></section>
+<div class="board"><b class="ns-tile"><span></span></b><div class="mid"><small></small><p role="status"></p></div><span class="late"><b></b><small></small></span></div>
+<div class="lamp" aria-live="polite">Bus stopping</div><div class="objective"><span class="t"></span><small></small></div><div class="objective todo"><span class="t"></span></div><button class="skip"><span class="k"></span><span class="t"></span></button><div class="stamp"><b></b><small></small></div></section>
+<section class="tr"><div class="purse rv"><span class="trip"></span><span class="clock"></span><b class="cash"></b></div><div class="mood rv" role="img"><span class="faces">${[0, 1, 2, 3, 4].map((i) => `<i>${face(i)}</i>`).join('')}</span><small class="why"></small></div><div class="deltas"></div><div class="toasts" aria-live="polite"></div></section>
 <section class="bl"><button class="mini rv" aria-label="Open the map"><canvas></canvas></button><div class="where"><div class="radio">${ICON.note}<span></span></div><div class="dist"></div><div class="road"><span class="ns-trim"></span></div></div></section>
 <section class="br"><div class="kopi rv" role="img">${KOPI}</div><div class="dial"><div class="num"><i class="il">${ICON.indL}</i><i class="ir">${ICON.indR}</i><b class="spd">0</b><u class="sig"><s></s><s></s><s></s></u></div><div class="sub"><span class="limit"><b class="ns-trim"></b></span><span>km/h</span><span class="pax">${ICON.person}<span></span></span></div></div></section>
 <section class="zone"><svg viewBox="-4.1 -10.4 8.2 20.8"><rect x="-4.1" y="-10.4" width="8.2" height="20.8" rx=".5" fill="#3a4043"/><path d="M-4.1 -9.9a.5.5 0 0 1 .5-.5H-2v20.8h-1.6a.5.5 0 0 1-.5-.5z" fill="#b9b2a2"/><path d="M-2 -10.4v20.8" stroke="#f1ede0" stroke-width=".22"/><rect x="-3.9" y="-1.5" width="1.3" height="7.5" rx=".2" fill="#00694c"/>
@@ -77,7 +88,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const mode = flag(el, 'mode'), cam = flag(el, 'cam'), dev = flag(el, 'device'), night = flag(el, 'night'), docking = flag(el, 'docking');
 
   // ---- route strip
-  const strip = $('.strip'), stripIn = flag(strip, 'in'), tile = T('.strip .ns-tile span'), nm = T('.strip .name'), dist = T('.strip .dist'), late = T('.late b'), lateSub = T('.late small'), lateTone = flag($('.late'), 'tone');
+  const strip = $('.strip'), stripIn = flag(strip, 'in'), tile = T('.strip .ns-tile span'), nm = T('.strip .name'), dist = T('.strip .dist'), late = T('.strip .late b'), lateSub = T('.strip .late small'), lateTone = flag($('.strip .late'), 'tone');
   const track = $('.track'), trackX = css(track, 'translate'), busX = css($('.track .bus'), 'translate'), doneW = css($('.track .done'), 'width'), lamp = flag($('.lamp'), 'in'); let routeId = '', beads: ((s: string) => void)[] = [], names: string[] = [];
   const GAP = 3.4; // rem between beads
   // ---- cells
@@ -89,14 +100,39 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const prompt = $('.prompt'), promptIn = flag(prompt, 'in'), pT = T('.prompt .t'); let pKey = '';
   const arrow = $('.arrow'), arrowIn = flag(arrow, 'in'), arrowAt = css(arrow, 'translate'), arrowRot = css($('.arrow i'), 'rotate'), aT = T('.arrow b'), aD = T('.arrow small');
   const el1 = $('.objective'), objT = T('.objective .t'), objS = T('.objective small'), objIn = flag(el1, 'in');
+  const board = $('.board'), boardIn = flag(board, 'in'), bTile = T('.board .ns-tile span'), bColour = css(board, '--c'), bTop = T('.board .mid small'), bLine = $('.board p'), bText = text(bLine), bDue = T('.board .late b'), bSub = T('.board .late small'), bTone = flag($('.board .late'), 'tone'), bDueIn = flag($('.board .late'), 'in');
+  const todo = $('.todo'), todoT = T('.todo .t'), todoIn = flag(todo, 'in'), tripT = T('.purse .trip'), skipB = $<HTMLButtonElement>('.skip'), skipIn = flag(skipB, 'in'), skipT = T('.skip .t'), onDuty = flag(el, 'duty');
   const subs = $('.subs'), hint = $('.hint'), pops = $('.pops'), toasts = $('.toasts'), fx = $('.fx'), stamp = $('.stamp'), deltas = $('.deltas'), bubbles = $('.bubbles');
 
   const dir = new Directory(world, Math.max(48, Math.ceil((innerWidth / 280 + 2) * (innerHeight / 280 + 2)))), round = createMini(dir, mini.firstElementChild as HTMLCanvasElement), full = createFullMap(root, dir, input, events);
-  let blips: Blip[] = [], objBlip: Blip | null = null, all: Blip[] = [], last: HudState | null = null, visible = true, subtitles = true, wide = innerWidth, tall = innerHeight, radioWas = '', radioT0 = 0, cupWas = 1, whyT = 0, hudT = 0, moodWas = 0;
+  let blips: Blip[] = [], objBlip: Blip | null = null, all: Blip[] = [], last: HudState | null = null, visible = true, subtitles = true, wide = innerWidth, tall = innerHeight, radioWas = '', radioT0 = 0, cupWas = 1, whyT = 0, hudT = 0, moodWas = 0, objHas = false, dutyWas = false, lineWas = '', skipDev = '', onSkip: (() => void) | null = null;
   const merge = () => { const n = objBlip ? [...blips, objBlip] : blips; if (n.length !== all.length || n.some((b, i) => b.x !== all[i].x || b.z !== all[i].z || b.kind !== all[i].kind)) round.touch(); all = n; };
   const measure = () => { wide = innerWidth; tall = innerHeight; round.resize(mini.clientWidth || 150); round.touch(); }; addEventListener('resize', () => requestAnimationFrame(measure)); requestAnimationFrame(measure);
   mini.addEventListener('pointerdown', (e) => { e.preventDefault(); openMap(true); }); // not click: that needs the only finger, and one is on the wheel
   const openMap = (on: boolean) => { if (on && last && (last.mode === 'drive' || last.mode === 'walk')) full.show(last, all); else if (!on) full.hide(); };
+
+  // ---- a duty
+  const dutyDef = world.routes.find((r) => r.id === DUTY_ROUTE);
+  const inDuty = () => !!last?.duty;
+  const canSkip = () => visible && !!onSkip && !!last?.duty?.skip && (last.mode === 'drive' || last.mode === 'walk') && !full.open && !root.querySelector('.ns-menus:not([hidden])');
+  skipB.addEventListener('pointerdown', (e) => { e.preventDefault(); if (canSkip()) onSkip!(); });
+  addEventListener('keydown', (e) => { if (e.code === 'KeyN' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && canSkip()) onSkip!(); });
+  function stepDuty(d: DutyHud | null, s: HudState) {
+    if (!!d !== dutyWas) { dutyWas = !!d; onDuty(dutyWas); objIn(objHas && !d); if (d) { pops.replaceChildren(); deltas.replaceChildren(); stamp.classList.remove('hit'); } }
+    if (!d) { boardIn(false); todoIn(false); skipIn(false); return; }
+    const riding = d.stage === 'trip' && !!s.route, left = d.due === null ? NaN : d.due - d.clock, close = Math.abs(left) <= CLOSE, next = s.route ? names[Math.min(s.route.next, names.length - 1)] : '';
+    tripT(!d.trips || /^(runin|park|signoff)$/.test(d.stage) ? '' : d.trip > 0 ? `Trip ${Math.min(d.trip, d.trips)} of ${d.trips}` : d.trips === 1 ? '1 trip' : `${d.trips} trips`);
+    // one instruction at a time: while Auntie Mei's card is up the board only says what part of the day it is, and the strip already names the next stop
+    const line = cur ? '' : d.line, fresh = line !== lineWas && !!line; lineWas = line;
+    boardIn(!riding); todoIn(riding && !!line && !/^(drive to|next stop)\b/i.test(line) && !(next && line.includes(next)));
+    if (riding) { if (line) todoT(line); if (fresh) replay(todo, 'pulse'); }
+    else {
+      const def = s.route?.def ?? dutyDef; bTile(def?.service ?? DUTY_ROUTE); if (def) bColour(def.colour);
+      const due = d.due !== null && close ? `${DUE[d.stage]} ${hhmm(d.due)}` : ''; bText(line || STAGE[d.stage]); bTop(line ? STAGE[d.stage] + (due && `, ${due}`) : due && due[0].toUpperCase() + due.slice(1)); if (fresh) replay(bLine, 'pulse');
+      bDueIn(d.due !== null); if (d.due !== null) { const over = left <= -1; bTone(!close ? 'far' : over ? 'late' : left <= 60 ? 'early' : 'ok'); bDue(close ? mmss(over ? Math.floor(-left) : Math.ceil(left)) : hhmm(d.due)); bSub(close ? (over ? 'late' : 'to go') : DUE[d.stage]); }
+    }
+    skipIn(!!d.skip && !!onSkip); if (d.skip) { skipT(d.skip); if (skipDev !== input.device) { skipDev = input.device; skipB.firstElementChild!.innerHTML = skipDev === 'touch' ? '' : glyphs(skipDev === 'pad' ? 'Esc' : 'N', undefined, input.device); } }
+  }
 
   function buildStrip(s: HudState) {
     const d = s.route!.def; routeId = d.id; strip.style.setProperty('--c', d.colour); tile(d.service); track.querySelectorAll('.bead').forEach((b) => b.remove());
@@ -137,7 +173,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     if (tq.length && shown.length < (input.device === 'touch' ? 1 : 3)) { const t = tq.shift()!, e = h('div', 'toast ' + t.tone, `<i>${TICON[t.tone]}</i><span><b>${esc(t.title)}</b>${t.sub ? `<small>${esc(t.sub)}</small>` : ''}</span>`, toasts); void e.offsetWidth; e.dataset.in = '1'; shown.push({ el: e, left: 3 + (t.title.length + t.sub.length) * 0.03 }); }
   }
   const toast = (title: string, sub = '', tone: Tone = 'info') => { if (tq.some((t) => t.title === title && t.sub === sub)) return; tq.push({ title, sub, tone }); if (tq.length > 6) tq.shift(); };
-  const popScore = (t: string, tone: 'good' | 'bad') => { while (pops.childElementCount > 2) pops.firstElementChild!.remove(); const last = pops.lastElementChild as HTMLElement | null, row = last ? (+last.dataset.row! + 1) % 3 : 0 /* each under the one before */; const p = h('span', tone, esc(t), pops); p.dataset.row = String(row); p.style.top = `${row * 1.3}em`; p.addEventListener('animationend', () => p.remove()); setTimeout(() => p.remove(), 1800); };
+  const popScore = (t: string, tone: 'good' | 'bad') => { if (inDuty()) return; while (pops.childElementCount > 2) pops.firstElementChild!.remove(); const last = pops.lastElementChild as HTMLElement | null, row = last ? (+last.dataset.row! + 1) % 3 : 0 /* each under the one before */; const p = h('span', tone, esc(t), pops); p.dataset.row = String(row); p.style.top = `${row * 1.3}em`; p.addEventListener('animationend', () => p.remove()); setTimeout(() => p.remove(), 1800); };
   const flash = (k: 'damage' | 'photo' | 'thunder') => { fx.className = 'fx'; replay(fx, k); };
   const paper = $('.print'); let paperT = 0;
   const print = (url: string, title: string, note: string, n: number) => { paper.querySelector('img')!.src = url; paper.querySelector('b')!.innerHTML = esc(title) + (n > 0 ? stars(n) : ''); paper.querySelector('small')!.textContent = note; paper.classList.toggle('fine', n < 0); delete paper.dataset.in; void paper.offsetWidth; paper.dataset.in = '1'; clearTimeout(paperT); paperT = window.setTimeout(() => delete paper.dataset.in, 3400 + note.length * 25); };
@@ -153,13 +189,13 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   });
   events.on('hint', (e) => { if (cur?.id === e.id) { cur = { ...e, age: 0 }; drawHint(); return; } const i = queue.findIndex((q) => q.id === e.id); if (i >= 0) queue[i] = { ...e, age: 0 }; else queue.push({ ...e, age: 0 }); });
   events.on('hint:clear', (e) => { queue = queue.filter((q) => q.id !== e.id); if (cur?.id === e.id) endHint(); });
-  events.on('objective', (e) => { objIn(!!e.text); el1.toggleAttribute('data-stop', /^Drive to /.test(e.text ?? '')); if (e.text) { objT(e.text); objS('sub' in e && e.sub ? e.sub : ''); if (!('quiet' in e && e.quiet)) replay(el1, 'pulse'); } objBlip = e.text && 'x' in e && e.x !== undefined && e.z !== undefined ? { x: e.x, z: e.z, kind: 'objective', label: e.text } : null; merge(); });
+  events.on('objective', (e) => { objHas = !!e.text; objIn(objHas && !inDuty()); el1.toggleAttribute('data-stop', /^Drive to /.test(e.text ?? '')); if (e.text) { objT(e.text); objS('sub' in e && e.sub ? e.sub : ''); if (!('quiet' in e && e.quiet)) replay(el1, 'pulse'); } objBlip = e.text && 'x' in e && e.x !== undefined && e.z !== undefined ? { x: e.x, z: e.z, kind: 'objective', label: e.text } : null; merge(); });
   events.on('complaint', (e) => { if (!e.why) return; why.textContent = (e.delta < 0 ? 'Calmer: ' : '') + e.why; why.dataset.in = '1'; whyT = 3; });
-  events.on('collect', (e) => toast(e.name, `${e.have} of ${e.of} found`, 'collect'));
-  events.on('money', (e) => { if (Math.abs(e.delta) >= 0.01) tag(deltas, `<b>${e.delta > 0 ? '+' : ''}${money(e.delta)}</b> ${esc(e.why)}`, e.delta > 0 ? 'good' : 'bad'); });
+  events.on('collect', (e) => { if (!inDuty()) toast(e.name, `${e.have} of ${e.of} found`, 'collect'); });
+  events.on('money', (e) => { if (Math.abs(e.delta) >= 0.01 && !inDuty()) tag(deltas, `<b>${e.delta > 0 ? '+' : ''}${money(e.delta)}</b> ${esc(e.why)}`, e.delta > 0 ? 'good' : 'bad'); });
   events.on('score', (e) => popScore(`${e.points > 0 ? '+' : ''}${e.points} ${e.why}`, e.points >= 0 ? 'good' : 'bad'));
   events.on('district', () => replay(whereEl, 'fresh'));
-  events.on('stop:arrive', (e) => { const [a, b] = GRADE[e.grade]; stamp.dataset.g = e.grade; stamp.firstElementChild!.textContent = a; stamp.lastElementChild!.textContent = e.why ? `${b}. ${e.why}` : b; replay(stamp, 'hit'); });
+  events.on('stop:arrive', (e) => { if (inDuty()) return; const [a, b] = GRADE[e.grade]; stamp.dataset.g = e.grade; stamp.firstElementChild!.textContent = a; stamp.lastElementChild!.textContent = e.why ? `${b}. ${e.why}` : b; replay(stamp, 'hit'); });
   events.on('stop:missed', (e) => toast('Missed a stop', stopName(e.stop.name), 'bad'));
   events.on('offence', (e) => e.kind !== 'speeding' /* that one comes with a photo */ && toast(OFFENCE[e.kind], e.fine ? `${money(e.fine)} fine` : 'Don\'t do that again', 'bad'));
   events.on('thunder', (e) => { if (e.dist < 2500) flash('thunder'); });
@@ -172,8 +208,9 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     const live = visible && (s.mode === 'drive' || s.mode === 'walk'), r = s.route, rv = s.reveal; stepToasts(dt); if (!live) return;
     stepHints(dt); stepLines(dt);
 
-    if (r && rv.route) {
-      if (r.def.id !== routeId) buildStrip(s); if (strip.hidden) { strip.hidden = false; void strip.offsetWidth; } stripIn(true);
+    const duty = s.duty; if (r && r.def.id !== routeId && (rv.route || duty)) buildStrip(s); stepDuty(duty, s);
+    if (r && (duty ? duty.stage === 'trip' : rv.route)) {
+      if (strip.hidden) { strip.hidden = false; void strip.offsetWidth; } stripIn(true);
       const n = Math.min(r.next, names.length - 1); nm(names[n] ?? ''); dist(metres(r.distToNext));
       for (let i = 0; i < beads.length; i++) beads[i](i === n ? 'next' : r.done[i] || (i < n ? 'past' : ''));
       const seg = n > 0 ? r.def.stopS[n] - r.def.stopS[n - 1] : Math.max(200, r.distToNext), p = n > 0 ? clamp(n - r.distToNext / Math.max(1, seg), n - 1, n) : 0; busX(`${(Math.round(p * GAP * 40) / 40).toFixed(3)}rem 0`); doneW(`${(p * GAP).toFixed(2)}rem`); trackX(`${(-(n > 0 ? n - 1 : 0) * GAP).toFixed(2)}rem 0`);
@@ -181,7 +218,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     } else stripIn(false);
     lamp(s.bell && s.mode === 'drive');
 
-    purse(rv.money); cash(money(s.money)); tClock(clock(Math.floor(s.hour * 12) / 12));
+    purse(rv.money || !!duty); cash(money(s.money)); tClock(duty ? hhmm(duty.clock) : clock(Math.floor(s.hour * 12) / 12));
     moodIn(rv.complaint); const lv = Math.ceil(s.complaint - 0.02); moodLv(lv); for (let i = 0; i < 5; i++) { const on = Math.round(clamp(s.complaint - i, 0, 1) * 10) / 10; faces[i](String(on)); lit[i](on >= 0.5); } if (lv > moodWas) replay(mood, 'up'); moodWas = lv;
     if (whyT > 0 && (whyT -= dt) <= 0) delete why.dataset.in;
 
@@ -190,7 +227,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     const rk = s.radio.on ? `${s.radio.station}: ${s.radio.track}` : 'Radio off'; if (rk !== radioWas) { if (rv.radio && radioWas) { radioT(rk); radio.dataset.in = '1'; radioT0 = hudT; } radioWas = rk; } else if (radioT0 && hudT - radioT0 > 5) { radioT0 = 0; delete radio.dataset.in; }
 
     if (s.mode === 'drive') {
-      const v = Math.round(Math.abs(s.speed)); spd(String(v)); over(s.limit > 0 && s.speed > s.limit + 2); limit(String(s.limit)); limitOn(s.limit > 0); sig(s.signal ?? ''); ind(s.indicator === 0 ? '' : s.indicator < 0 ? 'l' : 'r'); pax(`${s.pax}/${s.cap}`); paxOn(rv.route && s.cap > 0);
+      const v = Math.round(Math.abs(s.speed)); spd(String(v)); over(s.limit > 0 && s.speed > s.limit + 2); limit(String(s.limit)); limitOn(s.limit > 0); sig(s.signal ?? ''); ind(s.indicator === 0 ? '' : s.indicator < 0 ? 'l' : 'r'); pax(`${s.pax}/${s.cap}`); paxOn((rv.route || !!duty) && s.cap > 0);
       kopiIn(rv.comfort); const c = Math.round(s.comfort * 50) / 50; if (c < cupWas - 0.03) replay(kopi, 'spill'); if (Math.abs(c - cupWas) > 0.001) { cupWas = c; kopi.setAttribute('aria-label', `Comfort ${Math.round(c * 100)} percent`); } kopiLv(String(c));
     }
 
@@ -218,6 +255,6 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     },
     setVisible(on) { visible = on; el.toggleAttribute('data-off', !on); if (!on) full.hide(); },
     setBlips(b) { blips = b.slice(); merge(); }, setGround: (c) => dir.setGround(c), map: openMap, choice, get mapOpen() { return full.open; },
-    configure(o) { if (o.subtitles !== undefined) { subtitles = o.subtitles; if (!subtitles) { subs.replaceChildren(); lines.length = 0; lift(); } } },
+    configure(o) { if (o.onSkip) onSkip = o.onSkip; if (o.subtitles !== undefined) { subtitles = o.subtitles; if (!subtitles) { subs.replaceChildren(); lines.length = 0; lift(); } } },
   };
 }

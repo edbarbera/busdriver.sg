@@ -1,4 +1,5 @@
 // Every interface screen with made-up data: ?d=ui&screen=drive|zone|walk|title|routes|results|album|depot|settings|pause|loading|map&ground=0
+// Duty mode: screen=duty&at=signon|check|runout|layover|wait|overdue|trip|leave|break|runin|park|signoff (&hint &say), screen=dutytitle|dutygoing|duties|dutypause, screen=report&of=normal|perfect|awful|empty
 import * as THREE from 'three';
 import type { Stage } from '../gallery';
 import { rng, toX, toZ } from '../../core/shared';
@@ -6,6 +7,7 @@ import type { BusStop, HudState, Place, RoadEdge, RouteDef, SaveData, World } fr
 import { createInput } from '../../core/input';
 import { createHud } from '../../ui/hud';
 import type { Cover } from '../../ui/map';
+import { blankTotals, type DutyHud, type DutyPlan, type DutyReport } from '../../game/duty/api';
 import { createWorld, loadGz } from '../../world/world';
 import { createMenus, type AlbumSet, type MenuData, type ShopItem } from '../../ui/menus';
 
@@ -85,6 +87,35 @@ const SHOP: ShopItem[] = [
   { kind: 'horn', id: 'std', name: 'Standard horn', text: 'Pon. That is all.', price: 0 }, { kind: 'horn', id: 'air', name: 'Air horn', text: 'Pooooon.', price: 60 }, { kind: 'horn', id: 'karung', name: 'Karung guni', text: 'The rag-and-bone man wants it back.', price: 90 },
   { kind: 'ornament', id: 'none', name: 'Nothing', text: 'A clean dashboard is a clear mind.', price: 0, icon: 'none' }, { kind: 'ornament', id: 'cat', name: 'Lucky cat', text: 'Waves at everyone you pass.', price: 38, icon: 'luckycat' }, { kind: 'ornament', id: 'flower', name: 'Solar flower', text: 'Dances as long as there is sun.', price: 12, icon: 'flower' }, { kind: 'ornament', id: 'dog', name: 'Nodding bulldog', text: 'Agrees with all your driving.', price: 45, icon: 'bulldog' }];
 
+// ---- duty mode
+const T = (a: number, b: number, sec = 0) => a * 3600 + b * 60 + sec;
+const SHORT: DutyPlan = { kind: 'short', signOn: T(21, 50), signOff: T(24, 45), trips: [{ dep: T(22, 20), arr: T(23, 18), last: false }, { dep: T(23, 30), arr: T(24, 26), last: true }] };
+const PLANS: DutyPlan[] = [SHORT,
+  { kind: 'early', signOn: T(5, 20), signOff: T(13, 40), trips: [[5, 50, 6, 45], [7, 0, 8, 5], [8, 20, 9, 25], [10, 10, 11, 10], [11, 25, 12, 25], [12, 30, 13, 20]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), last: false, rest: i === 2 })) },
+  { kind: 'late', signOn: T(15, 45), signOff: T(24, 45), trips: [[16, 15, 17, 20], [17, 35, 18, 45], [19, 30, 20, 30], [20, 45, 21, 45], [22, 5, 23, 5], [23, 30, 24, 26]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), last: i === 5, rest: i === 1 })) }];
+const HUDS: Record<string, DutyHud> = {
+  signon: { stage: 'signon', clock: T(21, 50, 12), line: 'Sign on at the desk', due: null, trip: 0, trips: 2, skip: null },
+  check: { stage: 'check', clock: T(21, 56), line: 'Walk round the bus: check the left mirror', due: T(22, 20), trip: 0, trips: 2, skip: null },
+  runout: { stage: 'runout', clock: T(22, 11, 30), line: 'Drive to the first stop, no passengers', due: T(22, 20), trip: 0, trips: 2, skip: null },
+  layover: { stage: 'layover', clock: T(23, 19), line: 'Wait for the last bus', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait' },
+  wait: { stage: 'layover', clock: T(23, 26, 18), line: 'Open the doors and let people on', due: T(23, 30), trip: 2, trips: 2, skip: 'Skip the wait' },
+  overdue: { stage: 'layover', clock: T(23, 31, 25), line: 'Close the doors and leave', due: T(23, 30), trip: 2, trips: 2, skip: null },
+  trip: { stage: 'trip', clock: T(24, 10, 4), line: 'Drive to Dhoby Ghaut Stn', due: T(24, 26), trip: 2, trips: 2, skip: null },
+  leave: { stage: 'trip', clock: T(23, 30, 4), line: 'Everybody off here, then close the doors', due: null, trip: 2, trips: 2, skip: null },
+  break: { stage: 'break', clock: T(18, 52), line: 'Eat something. The rest corner is by the kopi machine', due: T(19, 30), trip: 3, trips: 6, skip: 'Skip the break' },
+  runin: { stage: 'runin', clock: T(24, 28), line: 'Drive back to the yard', due: T(24, 45), trip: 2, trips: 2, skip: null },
+  park: { stage: 'park', clock: T(24, 37), line: 'Park in the bay', due: T(24, 45), trip: 2, trips: 2, skip: null },
+  signoff: { stage: 'signoff', clock: T(24, 41), line: 'Sign off at the desk', due: T(24, 45), trip: 2, trips: 2, skip: null },
+};
+function sheet(of: string, route: RouteDef): DutyReport {
+  const [short, , late] = PLANS, run = (p: DutyPlan, out: number[], back: (number | undefined)[]): DutyPlan => ({ ...p, trips: p.trips.map((t, i) => ({ ...t, left: out[i] === undefined ? undefined : t.dep + out[i], came: back[i] === undefined ? undefined : t.arr + back[i]! })) }), t = blankTotals();
+  if (of === 'empty') return { route, plan: short, signedOn: T(21, 50), signedOff: T(21, 52), totals: t };
+  if (of === 'perfect') return { route, plan: run(short, [5, 12], [-20, 40]), signedOn: T(21, 49), signedOff: T(24, 43), totals: { ...t, served: 41, passed: 13, departures: 41, onTime: 41, comfort: 5980, comfortT: 6100, pax: 187, metres: 27840, pay: 96 } };
+  if (of === 'awful') return { route, plan: run(late, [250, 610, 95, 1130, 1500], [900, 1240, 720, 1800]), signedOn: T(15, 58), signedOff: T(23, 12), totals: { ...t, served: 61, passed: 20, missed: [...route.stops.map((_, i) => ['Opp Vivocity', 'Aft Telok Blangah Way', 'Bef Lower Delta Road', 'Tanjong Pagar Stn', 'Opp Blk 78A', 'Mount Faber Lodge', 'Seah Im Food Centre', 'HarbourFront Stn'][i % 8] + (i > 7 ? ' West' : '')), ...['Opp Vivocity', 'Opp Vivocity', 'Kampong Bahru Terminal', 'Spooner Road', 'Opp Singapore General Hospital', 'Outram Park Stn']], departures: 61, onTime: 9, comfort: 1400, comfortT: 9000,
+    complaints: { 'Braked too hard': 23, 'Drove past the stop': 14, 'Doors shut on a passenger who was still paying': 3, 'Too fast round the corner': 11 }, offences: { redlight: 4, speeding: 17, pavement: 2, wrongway: 1, crash: 3 }, bumps: 26, pax: 1204, metres: 71300, pay: 212.5, fines: 1840 } };
+  return { route, plan: run(short, [40, 130], [260, 95]), signedOn: T(21, 48), signedOff: T(24, 47), totals: { ...t, served: 38, passed: 15, missed: ['Opp Vivocity'], departures: 38, onTime: 31, comfort: 5000, comfortT: 5900, complaints: { 'Braked too hard': 2, 'Drove past the stop': 1 }, offences: { speeding: 1 }, bumps: 0, pax: 164, metres: 27710, pay: 94.5, fines: 13 } };
+}
+
 export async function demo(s: Stage) {
   const screen = s.params.get('screen') ?? 'drive', dark = +(s.params.get('hour') ?? 10) > 19, fake = fakeWorld(), [w, cover] = s.params.has('real') ? await realWorld() : [fake, sampled(fake)], root = Object.assign(document.createElement('div'), { id: 'ui' }); document.body.appendChild(root); backdrop(s, dark);
   const input = createInput(root), hud = createHud(root, w, s.events, input), walk = screen === 'walk', def = w.routes[0], P = def.path, D = def.stopS;
@@ -94,12 +125,14 @@ export async function demo(s: Stage) {
     route: walk ? null : { def, next: 3, done: ['zai', 'steady', 'anyhow'], distToNext: zone ? 2.4 : 320, late: 95, zone: zone ? { along: -2.4, across: 0.7, angle: 0.09, ready: false, hold: 0 } : null },
     prompt: walk ? { key: 'E', touch: 'Buy kopi', text: 'Buy a kopi, $1.40' } : zone ? { key: 'F', touch: 'Open doors', text: 'Open the doors' } : s.params.has('prompt') ? { key: 'E', touch: 'Get off', text: 'Get off the bus' } : null, reveal: { minimap: true, route: true, comfort: true, complaint: true, money: true, radio: true, collect: true }, radio: { on: true, station: 'Kopi 96.8', track: 'Rainy Season Love' }, arrow: walk ? { angle: 0.9, dist: 84, label: 'Your bus' } : null,
   };
+  const at0 = s.params.get('at') ?? 'layover', dutyHud = HUDS[at0] ?? HUDS.layover, line121 = w.routes.find((x) => x.id === '121') ?? { ...def, id: '121', service: '121', name: 'The Telok Blangah loop', from: 'Shenton Way Terminal', to: 'Shenton Way Terminal' };
+  if (screen === 'duty') { const foot = /signon|check|break|signoff/.test(at0); st.duty = { ...dutyHud }; st.mode = foot ? 'walk' : 'drive'; st.cameraMode = foot ? 'walk' : 'chase'; st.speed = /trip|run/.test(at0) ? 42 : 0; st.route = dutyHud.stage === 'trip' ? { ...st.route!, def: line121 } : null; st.bell = at0 === 'trip'; if (foot) st.prompt = /sign/.test(at0) ? { key: 'E', touch: dutyHud.line, text: dutyHud.line } : null; hud.configure({ onSkip: () => { console.info('ui skip'); st.duty = { ...HUDS.overdue }; } }); s.onFrame((dt) => { if (st.duty) st.duty.clock += dt; }); }
   hud.setGround(cover); input.setMode(st.mode, st.cameraMode); hud.setBlips([{ x: p0.x + 60, z: p0.z + 40, kind: 'collect' }, { x: p0.x - 90, z: p0.z + 70, kind: 'food', label: 'Kopi stall' }, { x: p0.x + 500, z: p0.z + 300, kind: 'mission', label: 'Lost wallet' }]);
   Object.assign(window, { hud, input, st, ev: s.events, w });
-  if (['drive', 'zone', 'walk', 'map'].includes(screen)) {
+  if (['drive', 'zone', 'walk', 'map', 'duty'].includes(screen)) {
     let n = 0, sum = 0, worst = 0, d = screen === 'zone' ? 0 : D[3] - 320; const move = s.params.has('move');
     s.onFrame((dt) => { input.read(dt); if (move && !walk) { d += dt * 15; Object.assign(st, at(d)); st.route!.distToNext = Math.max(0, D[3] - d); } const t = performance.now(); hud.update(st, dt); const e = performance.now() - t; if (++n > 30) { sum += e; worst = Math.max(worst, e); (window as unknown as { __hud: unknown }).__hud = { avg: +(sum / (n - 30)).toFixed(3), worst: +worst.toFixed(2), n }; } if (walk) hud.bubble('u', 'Wah, captain also must eat ah?', innerWidth * 0.62, innerHeight * 0.44, 1); });
-    if (!s.params.has('quiet')) { s.events.emit('say', walk ? { who: 'auntie', line: 'Kopi siew dai, right? I know already.' } : { who: 'uncle', line: 'Driver, this one go Dhoby Ghaut or not?' });
+    if (screen === 'duty') { if (s.params.has('say')) s.events.emit('say', { who: 'uncle', line: 'Last bus ah? Lucky I run.' }); if (s.params.has('hint')) s.events.emit('hint', { id: 'd', text: 'Leave on the minute. Early is worse than late.' }); } else if (!s.params.has('quiet')) { s.events.emit('say', walk ? { who: 'auntie', line: 'Kopi siew dai, right? I know already.' } : { who: 'uncle', line: 'Driver, this one go Dhoby Ghaut or not?' });
       if (walk) { s.events.emit('objective', { text: 'Find the lost wallet', sub: 'Somewhere near the bus stop', x: p0.x + 40, z: p0.z - 60 }); s.events.emit('collect', { set: 'cats', id: 'x', name: 'Ginger cat', have: 4, of: 10 }); }
       else s.events.emit('hint', zone ? { id: 'door', text: 'Stop inside the yellow box, then open the doors.', keys: 'F', touch: 'door' } : { id: 'go', text: 'Hold the pedal gently. The uncle at the back is standing.', keys: 'W', touch: 'Go' }); }
     if (screen === 'map') setTimeout(() => hud.map(true), 150);
@@ -108,7 +141,10 @@ export async function demo(s: Stage) {
     save, routes: w.routes, stops: w.stops, sets: SETS, shop: SHOP, onRoute: (id) => log('route', id), onTry: (i) => log('try', i.id), onSettings: (v) => { hud.configure({ subtitles: v.subtitles }); log('settings', v.steer); },
     onBuy: (i) => { save.money -= i.price; save[({ bus: 'buses', livery: 'liveries', horn: 'horns', ornament: 'ornaments' } as const)[i.kind]].push(i.id); }, onEquip: (i) => { (save.equip as Record<string, string>)[i.kind] = i.id; },
   };
-  Object.assign(window, { menus, save }); menus.setData(data); const home = () => menus.title({ save, onContinue: () => { menus.hide(); log('start'); }, onRoute: (id) => log('route', id), onFree: () => log('free') });
+  Object.assign(window, { menus, save }); menus.setData(data); const home = () => menus.title({ save, onContinue: () => { menus.hide(); log('start'); }, onRoute: (id) => log('route', id), onFree: () => log('free'), ...(/^dut/.test(screen) ? { onDuty: (k) => log('duty', k), duties: s.params.has('rough') ? undefined : PLANS, race: 'new', onRace: () => log('race'), going: screen === 'dutygoing' ? { route: line121, stop: s.params.get('stop') ?? '', duty: 'late' } : undefined } : {}) });
+  if (/^dut/.test(screen) && screen !== 'duty' && screen !== 'dutypause') { home(); if (screen === 'duties') document.querySelector<HTMLElement>('[data-go=duty]')!.click(); }
+  if (screen === 'report') menus.report(sheet(s.params.get('of') ?? 'normal', line121), () => { log('handed in'); home(); });
+  if (screen === 'dutypause') menus.pause({ walk: s.params.has('foot'), note: HUDS.layover.line, onResume: () => menus.hide(), onRoute: () => {}, onQuit: home, duty: { onSignOff: () => log('signed off'), skip: s.params.has('noskip') ? null : 'Skip the wait', onSkip: () => { log('skip'); menus.hide(); } } });
   if (screen === 'title') home(); else if (screen === 'routes') menus.routes({ onBack: home }); else if (screen === 'album') menus.album({ onBack: home }); else if (screen === 'depot') menus.depot({ onBack: home }); else if (screen === 'settings') menus.settings({ onBack: home });
   else if (screen === 'results') menus.results({ stars: 2, score: 4820, money: 42.5, onTime: 0.8, comfort: 0.92, zai: 6, stops: 10, pax: 64, time: 764, best: true, notes: ['Uncle at Somerset said thank you.', 'One red light. Tsk.'] }, w.routes[0], home, () => log('again'));
   else if (screen === 'pause') menus.pause({ onResume: () => menus.hide(), onRestart: () => log('restart'), onRoute: () => {}, onQuit: home, note: 'Next stop: Dhoby Ghaut Stn' }); else if (screen === 'loading') { let p = 0; s.onFrame((dt) => { p = Math.min(0.62, p + dt * 0.5); menus.loading(p, 'Pull in early and brake once. Standing passengers remember.'); }); }
