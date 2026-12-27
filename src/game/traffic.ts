@@ -15,10 +15,10 @@ import { AHEAD_DT } from './traffic/sim';
 
 const SHOO = ['Okay, okay! Bus is boss!', 'Horn for what? I see you already!', 'Ya lah, ya lah, you go first.', 'Wah, whole road also hear you.'];
 export function createTraffic(g: Game): Traffic {
-  const cars: Auto[] = [], thing = (who: Thing['who'], hl: number, hw: number): Thing => ({ x: 0, y: 0, z: 0, sn: 0, cs: 1, hl, hw, hr: Math.hypot(hl, hw), speed: 0, who }); let honkAll = 0, first = true;
+  const cars: Auto[] = [], thing = (who: Thing['who'], hl: number, hw: number): Thing => ({ x: 0, y: 0, z: 0, sn: 0, cs: 1, hl, hw, hr: Math.hypot(hl, hw), speed: 0, who }); let honkAll = 0, first = true, begT = 0;
   const S: Sim = {
-    g, net: createNet(g.world), cars, bus: thing('bus', 6, 1.25), soon: thing('bus', 6, 1.25), me: thing('me', 0.4, 0.4), walking: false, busStill: 0, busServing: false, ahead: new Float32Array(28), aheadN: 0, sirens: [], toBus: new Map(), time: 0, hour: 8, easy: false, rnd: Math.random,
-    honk(c, k = 1) { if (S.time < honkAll) return; honkAll = S.time + 0.45; g.audio?.at('car_horn', c.x, c.y + 0.8, c.z, (c.bike ? 0.55 : 1) * k); },
+    g, net: createNet(g.world), cars, bus: thing('bus', 6, 1.25), soon: thing('bus', 6, 1.25), me: thing('me', 0.4, 0.4), walking: false, busStill: 0, busAcc: 0, busServing: false, busBegs: false, ahead: new Float32Array(28), aheadN: 0, sirens: [], toBus: new Map(), time: 0, hour: 8, easy: false, rnd: Math.random,
+    honk(c, k = 1) { if (S.time < honkAll) return; honkAll = S.time + 1.5; g.audio?.at('car_horn', c.x, c.y + 0.8, c.z, (c.bike ? 0.55 : 1) * k); },
     flash(c) { c.flashT = 0.75; },
     remove(c) { const i = cars.indexOf(c); if (i < 0) return; cars.splice(i, 1); mind.release(c); g.fleet.free(c.h); for (const o of cars) { if (o.blk === c) o.blk = null; if (o.dodge === c) { o.dodge = null; o.latT = o.home; } } const k = S.sirens.indexOf(c); if (k >= 0) S.sirens.splice(k, 1); },
     seen: (x, y, z) => life.seen(x, y, z),
@@ -27,7 +27,9 @@ export function createTraffic(g: Game): Traffic {
 
   function watchBus(dt: number) { // the player's bus as the others see it
     const b = g.bus, p = b.spec, back = p.wheelbase / 2 + p.rearOverhang, nose = p.wheelbase / 2 + p.frontOverhang, sn = Math.sin(b.heading), cs = Math.cos(b.heading), mid = (nose - back) / 2, B = S.bus;
-    B.x = b.x + sn * mid; B.z = b.z + cs * mid; B.y = b.y; B.sn = sn; B.cs = cs; B.hl = (nose + back) / 2; B.hw = p.width / 2; B.hr = Math.hypot(B.hl, B.hw); B.speed = b.speed; S.busStill = Math.abs(b.speed) < 0.4 ? S.busStill + dt : 0; S.busServing = b.doorsWant || b.doorF > 0.05 || g.view === 'walk';
+    B.x = b.x + sn * mid; B.z = b.z + cs * mid; B.y = b.y; B.sn = sn; B.cs = cs; B.hl = (nose + back) / 2; B.hw = p.width / 2; B.hr = Math.hypot(B.hl, B.hw); S.busAcc += (clamp((b.speed - B.speed) / dt, -8, 3) - S.busAcc) * Math.min(1, dt * 6); B.speed = b.speed; S.busStill = Math.abs(b.speed) < 0.4 ? S.busStill + dt : 0; S.busServing = b.doorsWant || b.doorF > 0.05 || g.view === 'walk';
+    if (S.busStill < 3.5 || S.busServing) S.busBegs = false; else if ((begT -= dt) <= 0) { // with the nose past the stop line, or just out of the mouth on the other side
+      begT = 0.5; const near = g.world.nearestEdge(b.x + sn * nose, b.z + cs * nose, 12, b.heading, b.y), e = near?.edge; S.busBegs = false; if (near && e) { const on = Math.cos(near.heading - b.heading) > 0, went = on ? near.s : e.len - near.s, line = on ? e.sb : e.sa, N = g.world.nodes; S.busBegs = (e.len - went < line - 0.8) || (went < (on ? e.ma : e.mb) && N[on ? e.a : e.b].edges.length > 2) || (N[e.a].junc >= 0 && N[e.a].junc === N[e.b].junc); } }
     const q = S.soon, t = 0.7, h = b.heading + b.yaw * t; q.sn = Math.sin(h); q.cs = Math.cos(h); q.x = B.x + ((sn + q.sn) / 2) * b.speed * t; q.z = B.z + ((cs + q.cs) / 2) * b.speed * t; q.y = b.y; q.hl = B.hl; q.hw = B.hw; q.hr = B.hr; q.speed = b.speed;
     S.aheadN = 0; if (b.speed > 1.6) { let x = b.x + sn * nose * 0.6, z = b.z + cs * nose * 0.6, a = b.heading; for (let i = 0; i < 7; i++) { a += clamp(b.yaw, -0.5, 0.5) * AHEAD_DT; x += Math.sin(a) * b.speed * AHEAD_DT; z += Math.cos(a) * b.speed * AHEAD_DT; S.ahead[i * 4] = x; S.ahead[i * 4 + 1] = z; S.ahead[i * 4 + 2] = Math.sin(a); S.ahead[i * 4 + 3] = Math.cos(a); } S.aheadN = 7; }
     S.walking = g.view === 'walk'; const m = S.me; m.x = g.me.x; m.y = g.me.y; m.z = g.me.z; m.sn = Math.sin(g.me.heading); m.cs = Math.cos(g.me.heading); m.speed = g.me.speed;
@@ -47,7 +49,7 @@ export function createTraffic(g: Game): Traffic {
   }
   const lamps = (c: Auto, dt: number) => {
     const h = c.h, dark = g.env.night > 0.25 || g.env.rain > 0.3; if (c.flashT > 0) c.flashT -= dt; h.headlights = c.doing === 'parked' ? false : c.flashT > 0 ? Math.floor(c.flashT * 7) % 2 === 0 || (dark && c.flashT < 0.1) : dark || c.bike;
-    h.indicator = c.doing === 'hit' || c.doing === 'dazed' || (c.pauseT > 0.05 && c.angry > 0.5) ? 2 : c.doing === 'drive' ? c.sign : 0; // 2 = hazard lights
+    h.indicator = c.doing === 'hit' || c.doing === 'dazed' || (c.pauseT > 0.05 && c.angry > 0.5) ? 2 : c.doing === 'drive' ? (c.halt?.begun && c.kind === 'van' ? 2 : c.sign) : 0; // 2 = hazard lights
   };
 
   const T: Traffic = {

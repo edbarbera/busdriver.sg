@@ -1,11 +1,13 @@
 // Moves the cars: along their line with a front axle that leads and a rear axle that trails; or sliding after a knock.
-// Nothing here ever lets one car into another: a step that would overlap is not taken.
+// Nothing here ever lets one car into another: a step that would overlap is not taken. Only who has been locked in for long may brush past.
 import { clamp, damp, wrap } from '../../core/shared';
 import type { Auto, Thing } from './auto';
-import { face, follow, overlap, push } from './auto';
+import { face, follow, overlap, push, squeezes } from './auto';
 import type { Mind } from './mind';
 import type { Seg } from './net';
 import type { Sim } from './sim';
+
+const NOBODY: Auto[] = [];
 
 export interface Mover {
   step(c: Auto, dt: number): void; knock(c: Auto, vx: number, vz: number, spin: number): void;
@@ -31,7 +33,7 @@ export function createMover(S: Sim, mind: Mind): Mover {
   const pose = (c: Auto) => { face(c, c.heading); if (c.plan.length) { at(c.plan[c.at], c.s, c.lat); c.ox = c.x + c.sn * c.zf - P.x; c.oz = c.z + c.cs * c.zf - P.z; c.y = P.y - c.zf * P.slope; c.slope = P.slope; } else c.y = Math.max(-0.2, W.groundY(c.x, c.z, c.y)); written(c); };
 
   function settle(c: Auto): boolean {
-    const fx = c.x + c.sn * c.zf, fz = c.z + c.cs * c.zf, e = W.nearestEdge(fx, fz, 26, c.heading) ?? W.nearestEdge(fx, fz, 26); if (!e) return false; const E = e.edge, f = Math.cos(e.heading - c.heading) >= 0, dir = E.lanesB && !f ? -1 : 1, n = dir === 1 ? E.lanesF : E.lanesB, lw = (E.width - 0.7) / (E.lanesF + E.lanesB), left = e.side * dir, li = clamp(Math.floor((E.width / 2 - 0.35 - left) / lw), 0, n - 1);
+    const fx = c.x + c.sn * c.zf, fz = c.z + c.cs * c.zf, e = W.nearestEdge(fx, fz, 26, c.heading) ?? W.nearestEdge(fx, fz, 26); if (!e) return false; const E = e.edge, f = Math.cos(e.heading - c.heading) >= 0, dir = E.lanesB && !f ? -1 : 1, n = net.lanes(E.id, dir), lw = (E.width - 0.7) / (E.lanesF + E.lanesB), left = e.side * dir, li = clamp(Math.floor((E.width / 2 - 0.35 - left) / lw), 0, n - 1);
     const s = net.lane(E.id, dir, li); let bd = 1e9, bs = 0, bl = 0; for (let k = 0; k < s.cum.length - 1; k++) { const vx = s.x[k + 1] - s.x[k], vz = s.z[k + 1] - s.z[k], L2 = vx * vx + vz * vz || 1e-6, t = clamp(((fx - s.x[k]) * vx + (fz - s.z[k]) * vz) / L2, 0, 1), ex = fx - s.x[k] - vx * t, ez = fz - s.z[k] - vz * t, d = ex * ex + ez * ez; if (d < bd) { bd = d; bs = s.cum[k] + Math.sqrt(L2) * t; bl = (ex * vz - ez * vx) / Math.sqrt(L2); } }
     mind.place(c, s, bs); c.lat = clamp(bl, -4, 4); c.latV = 0; c.latT = c.home; at(s, bs, c.lat); c.ox = fx - P.x; c.oz = fz - P.z; return true;
   }
@@ -40,7 +42,7 @@ export function createMover(S: Sim, mind: Mind): Mover {
   function knock(c: Auto, vx: number, vz: number, spin: number) {
     const k = c.heavy || c.bus ? 0.5 : c.bike ? 1.15 : 1, was = c.doing; if (was === 'led') { c.hitX += vx * k; c.hitZ += vz * k; c.spin += spin * k; return; } if (was === 'drive' || was === 'turn' || was === 'free') { c.hitX = c.sn * c.speed; c.hitZ = c.cs * c.speed; }
     const f = Math.hypot(vx, vz) * k; if (was !== 'hit' && f < 0.9 && was !== 'parked') { // only a kiss: he stops, horn, and carries on
-      c.speed *= 0.3; c.hitX = c.hitZ = 0; c.waitT = 0; if (c.back <= 0 && was === 'drive') { c.leave = 0; c.hardT = 1; c.angry = Math.min(1, c.angry + 0.2); if (c.honkT <= 0) { S.honk(c); c.honkT = 4; } c.pauseT = 1.2; } return; }
+      c.speed *= 0.3; c.ax = 0; c.hitX = c.hitZ = 0; c.waitT = 0; if (c.back <= 0 && was === 'drive') { c.leave = 0; c.hardT = 1; c.angry = Math.min(1, c.angry + 0.2); if (c.honkT <= 0) { S.honk(c); c.honkT = 4; } c.pauseT = 1.2; } return; }
     mind.release(c); c.doing = 'hit'; c.speed = 0; c.hitX += vx * k; c.hitZ += vz * k; const l = Math.hypot(c.hitX, c.hitZ), top = 16; if (l > top) { c.hitX *= top / l; c.hitZ *= top / l; } c.spin = clamp(c.spin + spin * k * 1.4, -2.6, 2.6); c.halt = null; c.dodge = null; c.doneT = 0; c.angry = 1; c.blk = null; c.why = '';
   }
   function slide(c: Auto, dt: number) {
@@ -66,10 +68,14 @@ export function createMover(S: Sim, mind: Mind): Mover {
     let s = c.plan[c.at]; const h = c.h;
     if (Math.abs(c.x - c.wx) + Math.abs(c.z - c.wz) > 1e-4) { at(s, c.s, 0); const dx = c.x - c.wx, dz = c.z - c.wz; c.s = Math.max(-5, c.s + dx * P.tx + dz * P.tz); c.lat += dx * P.tz - dz * P.tx; } // the bus has pushed it
     // pedals
-    if (c.pauseT > 0) c.pauseT -= dt; if (c.room > 0) c.room -= dt; if (c.leave > 0) c.leave -= dt; if (c.force > 0) c.force -= dt; let a = follow(c.speed, Math.max(0.5, c.cap), c.gap, c.gapV, c.gap0, c.gapT, c.acc, c.brk); if (c.line < 1e5) a = Math.min(a, follow(c.speed, Math.max(0.5, c.cap), Math.max(0.02, c.line + 0.35), 0, 0.3, 0.55, c.acc, c.brk)); if (c.speed > c.cap + 0.3) a = Math.min(a, -Math.min(3.4, (c.speed - c.cap) * 1.6)); if (c.pauseT > 0 || c.room > 0) a = -5;
-    if (c.speed < 0.15 && a > 0 && (c.gap < c.gap0 + 0.35 || c.line < 0.25)) a = 0; const hold = c.speed < 0.15 && a <= 0; a = Math.max(-8.5, a);
-    if (c.halt) { const H = c.halt; if (!H.begun) { if (c.speed < 0.25 && c.line < 1.4 && c.why !== 'light') { H.begun = true; c.speed = 0; } else if (!c.plan.includes(H.seg) || (H.seg === s && c.s > H.s + 3)) c.halt = null; } else { a = 0; c.speed = 0; H.t -= dt; const push = H.stop >= 0 && H.t > 3 && S.busStill >= 1 && (S.bus.x - c.x) * c.sn + (S.bus.z - c.z) * c.cs < 0 && Math.hypot(S.bus.x - c.x, S.bus.z - c.z) < 30; if (push) H.t = 3; if (H.t <= 0) { c.halt = null; c.leave = 2.2; c.line = Infinity; } } }
-    const v = hold ? 0 : Math.max(0, c.speed + a * dt); c.hardT = a < -4.2 ? c.hardT + dt : Math.max(0, c.hardT - dt * 2); h.brake = v < 0.1 ? !c.bike || a < 0 : a < -0.55; let ds = (c.speed + v) * 0.5 * dt; c.speed = v;
+    if (c.pauseT > 0) c.pauseT -= dt; if (c.shut > 0) c.shut -= dt; if (c.room > 0) c.room -= dt; if (c.leave > 0) c.leave -= dt; if (c.force > 0) c.force -= dt; let a = follow(c.speed, Math.max(0.5, c.cap), c.gap, c.gapV, c.gap0, c.gapT, c.acc, c.brk, c.gapA); if (c.line < 1e5) a = Math.min(a, follow(c.speed, Math.max(0.5, c.cap), Math.max(0.02, c.line + 0.35), 0, 0.3, 0.55, c.acc, c.brk)); if (c.speed > c.cap + 0.3) a = Math.min(a, -Math.min(3.4, (c.speed - c.cap) * 1.6)); if (c.pauseT > 0 || c.room > 0) a = -5;
+    if (c.speed < 0.15 && a > 0 && ((c.gap < c.gap0 + (squeezes(c) ? 0.1 : 0.6) && c.gapV < 0.4) || c.line < 0.25)) a = 0;
+    if (c.speed < 0.15 && c.still > 0.8) { if (a <= 0) c.wake = c.react; else if ((c.wake -= dt) > 0) a = 0; } // a queue starts one after the other
+    const hold = c.speed < 0.15 && a <= 0; if (a < 0 && c.speed < 2 && c.gap > 0.8 && c.line > 0.1) a = Math.max(a, -0.5 - 1.5 * c.speed); // the last metre is soft
+    // the foot needs time as well: quick on the brake only when it matters
+    a = Math.max(-8.5, a); c.ax = hold ? 0 : c.ax + clamp(a - c.ax, -(3.5 + 14 * Math.max(0, -a - 2)) * dt, (c.ax < 0 ? 6 : 3.2) * dt); a = c.ax;
+    if (c.halt) { const H = c.halt; if (!H.begun) { if (c.speed < 0.25 && c.line < 1.4 && c.why !== 'light') { H.begun = true; c.speed = 0; } else if (!c.plan.includes(H.seg) || (H.seg === s && c.s > H.s + 3)) c.halt = null; } else { a = c.ax = 0; c.speed = 0; H.t -= dt; const push = H.stop >= 0 && H.t > 3 && S.busStill >= 1 && (S.bus.x - c.x) * c.sn + (S.bus.z - c.z) * c.cs < 0 && Math.hypot(S.bus.x - c.x, S.bus.z - c.z) < 30; if (push) H.t = 3; if (H.t <= 0) { c.halt = null; c.leave = 2.2; c.line = Infinity; } } }
+    const v = hold ? 0 : Math.max(0, c.speed + a * dt); c.hardT = a < -4.2 ? c.hardT + dt : Math.max(0, c.hardT - dt * 2); h.brake = v < 0.1 ? !c.bike || a < 0 : a < (h.brake ? -0.3 : -0.8); let ds = (c.speed + v) * 0.5 * dt; c.speed = v;
     if (c.back > 0) { // a short way back, straight
       if (c.s < 0 && c.at > 0) { c.at--; s = c.plan[c.at]; c.s += s.len; at(s, c.s, 0); c.lat = (c.x + c.sn * c.zf - P.x) * P.tz - (c.z + c.cs * c.zf - P.z) * P.tx; c.ox = c.oz = 0; }
       // the nose comes round to the lane meanwhile: straight back from a slant only takes him further off it, into the posts at the kerb
@@ -78,10 +84,11 @@ export function createMover(S: Sim, mind: Mind): Mover {
       const bx = x + sn * c.zf - c.x - c.sn * c.zf, bz = z + cs * c.zf - c.z - c.cs * c.zf; c.s += bx * P.tx + bz * P.tz; c.lat += bx * P.tz - bz * P.tx; face(c, nh); c.x = x; c.z = z; h.roll -= w * dt; c.speed = 0; c.gap += w * dt; c.line += w * dt; h.brake = false; return; }
     c.gap -= (v - c.gapV) * dt; c.line -= v * dt; c.held -= v * dt;
     // sideways: only while rolling, like a real car
-    const most = Math.min(c.bike ? 1.8 : 1.3, v * (c.dodge ? 0.4 + 0.45 * clamp(1 - v / 5, 0, 1) : 0.34)), wantV = clamp((c.latT - c.lat) * 1.3, -most, most); c.latV = v < 0.05 ? 0 : clamp(damp(c.latV, wantV, 5, dt), -most, most); const lat = c.lat + c.latV * dt; let u = c.s + ds, i = c.at; while (u > c.plan[i].len && i + 1 < c.plan.length) { u -= c.plan[i].len; i++; }
+    const tight = !!c.dodge || c.bike || c.brisk || v < 5 || !s.lane, most = Math.min(c.bike ? 1.8 : tight ? 1.4 : 1.15, v * (c.dodge ? 0.4 + 0.45 * clamp(1 - v / 5, 0, 1) : 0.34)), al = tight ? 2.4 : 0.85, off = c.latT - c.lat;
+    if (c.brisk && Math.abs(off) < 0.3) c.brisk = false; const wantV = clamp(clamp(off * 1.3, -most, most), -Math.sqrt(1.5 * al * Math.abs(off)), Math.sqrt(1.5 * al * Math.abs(off))); c.latV = v < 0.05 ? 0 : clamp(c.latV + clamp(wantV - c.latV, -al * dt, al * dt), -most, most); const lat = c.lat + c.latV * dt; let u = c.s + ds, i = c.at; while (u > c.plan[i].len && i + 1 < c.plan.length) { u -= c.plan[i].len; i++; }
     if (ds < 1e-5) return; s = c.plan[i]; at(s, u, lat); const os = Math.hypot(c.ox, c.oz), ok = os > 0.02 ? Math.max(0, 1 - (0.6 * ds) / os) : 0; P.x += c.ox * ok; P.z += c.oz * ok; const rx = c.x - c.sn * c.zr, rz = c.z - c.cs * c.zr; let nh = Math.atan2(P.x - rx, P.z - rz); const dh = wrap(nh - c.heading), lim = Math.min((ds / (c.zf + c.zr)) * 0.95, (6.5 / Math.max(v, 1.5)) * dt) + 0.0005; nh = c.heading + clamp(dh, -lim, lim); const sn = Math.sin(nh), cs = Math.cos(nh), x = P.x - sn * c.zf, z = P.z - cs * c.zf;
-    const t = deeper(c, x, z, sn, cs, 0.1, c.near);
-    if (t && !(t === S.bus && c.still > 5 && (S.bus.x - c.x) * c.sn + (S.bus.z - c.z) * c.cs < c.hl)) { c.speed = 0; c.latV = 0; if (c.gap > 0.4) { c.blk = t; c.why = t.who; } if (c.still > 3 && Math.abs(px * c.cs - pz * c.sn) > 0.8 && Math.hypot(c.ox, c.oz) < 0.8) { c.ox += px * 0.012; c.oz += pz * 0.012; } else c.gap = Math.min(c.gap, 0.2); c.gapV = 0; return; } // side against side: edge away from it
+    const t = squeezes(c) ? deeper(c, x, z, sn, cs, 0.1, NOBODY) /* never past the bus */ ?? deeper(c, x, z, sn, cs, -0.45, c.near) : deeper(c, x, z, sn, cs, 0.1, c.near);
+    if (t && !(t === S.bus && c.still > 5 && (S.bus.x - c.x) * c.sn + (S.bus.z - c.z) * c.cs < c.hl)) { c.speed = c.ax = 0; c.latV = 0; c.shut = 1; if (c.gap > 0.4) { c.blk = t; c.why = t.who; } if (c.still > 3 && Math.abs(px * c.cs - pz * c.sn) > 0.8 && Math.hypot(c.ox, c.oz) < 0.8) { c.ox += px * 0.012; c.oz += pz * 0.012; } else c.gap = Math.min(c.gap, 0.2); c.gapV = 0; return; } // side against side: edge away from it
     if (i !== c.at) { c.at = i; c.sure = c.sure.filter((k) => c.plan.indexOf(k) >= c.at); tidy(c, u); } c.s = u; c.lat = lat; c.ox *= ok; c.oz *= ok;
     h.steer = damp(h.steer, clamp(Math.atan(((c.zf + c.zr) * wrap(nh - c.heading)) / Math.max(ds, 1e-3)), -0.6, 0.6), 9, dt); h.roll += ds; c.x = x; c.z = z; face(c, nh); c.slope = damp(c.slope, P.slope, 6, dt); c.y = P.y - c.zf * c.slope;
   }
