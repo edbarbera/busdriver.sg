@@ -18,7 +18,7 @@ export interface PaxPlus extends Pax { /** Everybody on board. */ riders(): Ride
 export function createPax(g: Game): PaxPlus {
   const low = g.quality.tier === 'low', MAX = low ? 20 : 30, RIDE = low ? 10 : 22, SEE = low ? 110 : 170, W = g.world;
   let plans: Plan[] = [], route: RouteDef | null = null, inside = createInside(g.bus.model), X: Exchange | null = null, slowT = 0, bumpT = -9, served = -1, lx = 0, lz = 0, vx = 0, vz = 0;
-  const on: Folk[] = [], street: Folk[] = [], leaving: Folk[] = [], talk = createTalk(g, () => shock.hit(1, on, 'sharp_turn')), shock = createShock(g, talk), B = new THREE.Matrix4(), v3 = new THREE.Vector3(), uv = { u: 0, l: 0 }, pt = { x: 0, z: 0 }, spot = { x: 0, y: 0, z: 0, hd: 0 }, push = { x: 0, z: 0, nx: 0, nz: 0, hit: null as never }, view = new THREE.Vector3();
+  const on: Folk[] = [], street: Folk[] = [], leaving: Folk[] = [], talk = createTalk(g, () => shock.calm), shock = createShock(g, talk), B = new THREE.Matrix4(), v3 = new THREE.Vector3(), uv = { u: 0, l: 0 }, pt = { x: 0, z: 0 }, spot = { x: 0, y: 0, z: 0, hd: 0 }, push = { x: 0, z: 0, nx: 0, nz: 0, hit: null as never }, view = new THREE.Vector3();
   if (W.stops.length) pavement(W, W.stops[0]); // measures all pavements once, while the game still loads
   const drop = <T>(a: T[], x: T) => { const i = a.indexOf(x); if (i >= 0) a.splice(i, 1); }, free = (p: Folk) => { if (p.h) { g.crowd.free(p.h); p.h = null; } }, rain = () => g.env.rain > 0.12;
   const drawn = () => { let n = 0; for (const p of on) if (p.h) n++; for (const p of street) if (p.h) n++; return n; }, draw = (p: Folk) => { if (!p.h && drawn() < MAX) p.h = g.crowd.spawn(p.kind, p.seed); };
@@ -209,20 +209,22 @@ export function createPax(g: Game): PaxPlus {
   function show(p: Folk) {
     const h = p.h; if (!h) return; const moving = p.v > 0.12;
     if (p.aboard) {
-      const stand = p.st === 'ride' ? (p.seat >= 0 ? 0 : 1) : p.st === 'in' || p.st === 'exit' ? 0.6 : 0, k = stand * (0.75 + p.r * 0.5), s = Math.sin(g.time * 1.9 + p.r * 9) * 0.012 * Math.min(1, Math.abs(g.bus.speed) / 5) * stand;
+      const stand = p.st === 'ride' ? (p.seat >= 0 ? 0 : 1) : p.st === 'in' || p.st === 'exit' ? 0.6 : 0, k = stand * (0.75 + p.r * 0.5), s = Math.sin(g.time * 1.9 + p.r * 9) * 0.008 * Math.min(1, Math.abs(g.bus.speed) / 5) * stand;
       v3.set(p.x + lx * k + s, p.y, p.z + lz * k).applyMatrix4(B); h.x = v3.x; h.y = v3.y; h.z = v3.z; h.heading = g.bus.heading + p.hd; h.umbrella = false;
       const stagger = stand === 1 ? Math.hypot(vx, vz) * k : 0; h.speed = moving ? p.v : stagger > 0.3 ? stagger : 0; const cab = g.view === 'cockpit';
-      h.anim = p.st === 'ride' ? (p.seat >= 0 ? 'sit' : shock.down(p) ? 'fall' : stagger > 0.3 ? 'hold' : p.rest) : (cab ? p.st === 'tap' && p.hd > -0.9 : p.st === 'tap' || (p.st === 'door' && p.x < 1.25)) ? 'tap' : moving ? 'walk' : 'idle'; return;
+      h.anim = p.st === 'ride' ? (p.seat >= 0 ? 'sit' : shock.down(p) ? 'fall' : stagger > 0.3 || shock.grip ? 'hold' : p.rest) : (cab ? p.st === 'tap' && p.hd > -0.9 : p.st === 'tap' || (p.st === 'door' && p.x < 1.25)) ? 'tap' : moving ? 'walk' : 'idle'; return;
     }
     h.x = p.x; h.y = p.y; h.z = p.z; h.heading = p.hd; h.speed = p.v; h.umbrella = rain() && p.brolly && !(p.rest === 'sit' && p.st === 'spot') && !roof(p);
     h.anim = p.st === 'fall' ? 'fall' : p.cross > 0 && !moving ? 'angry' : p.st === 'run' ? ((g.time * 0.7 + p.r) % 1 < 0.6 ? 'wave' : 'run') : moving ? 'walk' : p.st === 'flag' ? 'flag' : p.st === 'line' ? (p.r < 0.25 ? 'phone' : 'queue') : p.st === 'spot' ? p.rest : 'idle';
   }
   const roof = (p: Folk) => { for (const q of plans) if (q.shelter && Math.abs(q.stop.x - p.x) < 9 && Math.abs(q.stop.z - p.z) < 9) { local(q.stop, p.x, p.z, uv); return Math.abs(uv.u) < 4.6 && uv.l > 3.2 && uv.l < 6.2; } return false; };
-  function lurch(dt: number) { // standing people hang on: thrown the other way, then back with a little too much
-    const b = g.bus, k = 42, c = 7.5; vx += ((clamp(-b.lat * 0.055, -0.2, 0.2) - lx) * k - vx * c) * dt; vz += ((clamp(-b.acc * 0.058, -0.32, 0.32) - lz) * k - vz * c) * dt; lx += vx * dt; lz += vz * dt;
+  /** m/s2 to metres off the place: a pedal pressed softly moves nobody, an ordinary stop a few centimetres, an emergency a step. */
+  const give = (a: number) => (-a * Math.abs(a) * 0.034) / (Math.abs(a) + 1.5);
+  function lurch(dt: number) { // standing people lean the other way and come back without swinging
+    const b = g.bus, k = 34, c = 11.5; vx += ((clamp(give(b.lat), -0.12, 0.12) - lx) * k - vx * c) * dt; vz += ((clamp(give(b.acc), -0.24, 0.24) - lz) * k - vz * c) * dt; lx += vx * dt; lz += vz * dt;
   }
 
-  g.events.on('bus:bump', (e) => { if (e.what !== 'person' && e.what !== 'kerb' && e.speed > 3) shock.hit(2, on); });
+  g.events.on('bus:bump', (e) => { if (e.what !== 'person' && e.what !== 'kerb' && e.speed > 3) shock.crash(e.speed, on); });
   g.events.on('stop:missed', ({ stop }) => { for (const p of plans) if (p.stop === stop && p.here?.length && p !== X?.plan && (!g.duty.on || p.i === g.shift.next /* a loop calls here twice */)) giveUp(p); });
   g.events.on('shift:start', () => { if (g.duty.on) route = null; }); // the next trip of the same service: new people
 
