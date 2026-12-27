@@ -55,7 +55,7 @@ export function drive(ground, line, stops = []) {
     for (const lz of [L / 2, -L / 2]) for (const w of [half, -half]) if (!ground.road(x + cs * w + sn * lz, z - sn * w + cs * lz, y)) hits.push({ s: s + lz, side: -Math.sign(w), what: 'kerb' });
     if (y > 1) continue; // up on a flyover: nothing stands there
     if (hyp(x - nx, z - nz) > 8) { near = ground.things(x, z, 20); nx = x; nz = z; }
-    for (const t of near) { const dx = t[0] - x, dz = t[1] - z, tx = cs * dx - sn * dz, tz = sn * dx + cs * dz; if (Math.abs(tx) < half + t[2] + 0.1 && tz < L / 2 + front + t[2] && tz > -L / 2 - rear - t[2]) (SOFT.has(t[3]) && ground.road(t[0], t[1], y) ? gone : hits).push({ s: s + tz, side: tx > 0 ? -1 : 1, what: t[3], thing: t }); }
+    for (const t of near) { const dx = t[0] - x, dz = t[1] - z, tx = cs * dx - sn * dz, tz = sn * dx + cs * dz; if (Math.abs(tx) < half + t[2] + 0.4 && tz < L / 2 + front + t[2] && tz > -L / 2 - rear - t[2]) (SOFT.has(t[3]) && ground.road(t[0], t[1], y) ? gone : hits).push({ s: s + tz, side: tx > 0 ? -1 : 1, what: t[3], thing: t, near: Math.abs(tx) > half + t[2] + 0.15 /* not touched, but no captain drives to the centimetre */ }); }
   }
   return { hits, gone, off, end };
 }

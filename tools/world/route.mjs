@@ -86,7 +86,7 @@ function ease(line, free, stops) {
     }
     all = run(line);
   }
-  const gone = new Map(); for (const h of [...all.gone, ...all.hits]) if (h.thing && SOFT.has(h.what)) gone.set(h.thing[4] + '_' + h.thing[5], h.thing); // the game does not put these up: src/world/stream.ts
+  const gone = new Map(); for (const h of [...all.gone, ...all.hits]) if (h.thing && !h.near && SOFT.has(h.what)) gone.set(h.thing[4] + '_' + h.thing[5], h.thing); // the game does not put these up: src/world/stream.ts
   return { pts: line, left: places({ hits: all.hits.filter((h) => !SOFT.has(h.what)) }), gone: [...gone.values()].sort((a, b) => a[4] - b[4] || a[5] - b[5]) };
 }
 function lay(line) {
