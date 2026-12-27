@@ -32,7 +32,7 @@ export function createClock(g: Game): Clock {
     get phase() { return phase; }, get storming() { return phase === 'pour' && big; }, go(p, s) { big = true; enter(p); if (s !== undefined) left = s; },
     update(dt, first) {
       held = g.bus.hold; const e = g.env; if (g.duty.on !== duty) { duty = g.duty.on; if (duty) { target = -1; if (!fixedSky) enter('fair'); } else if (phase === 'fair') left = Math.min(left, 1000); }
-      if (duty) g.sky.setHour((g.duty.clock / 3600) % 24); // 1:1, and duty.ts owns it
+      if (duty) g.sky.setHour((g.duty.clock / 3600) % 24); // duty.ts owns it
       else if (target >= 0) { const d = wrap(((target - e.hour) / 12) * Math.PI) * (12 / Math.PI), st = Math.max(0.25, Math.abs(d)) * 1.2 * dt; if (Math.abs(d) <= st) { g.sky.setHour(target); target = -1; } else g.sky.setHour((e.hour + Math.sign(d) * st + 24) % 24); }
       else g.sky.setHour((e.hour + dt * PACE) % 24);
       if (!fixedSky) {

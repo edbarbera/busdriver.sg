@@ -36,7 +36,7 @@ export function dutyPlans(w: World, route: RouteDef, hour: number, trip: number)
   const out = outAt(route), last = route.stops.length - 1, rid = [...route.id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
   return route.stops.map((id, i) => {
     const h = hour + (route.stopS[i] - route.stopS[0]) / 17000, q = rng(hash(rid + i, id, Math.floor(hour * 4) + trip * 97)), to = inbound(w, route, i), peak = to ? 1 + 0.5 * am(h) - 0.6 * pm(h) : 1 - 0.6 * am(h) + 0.5 * pm(h);
-    const again = i > last / 2 && route.stops.indexOf(id) < i, mean = i >= out || again ? 0 : level(WAIT[kindOf(w, route, i)], h) * peak * (out - i < 3 ? 0.3 : out - i < 6 ? 0.6 : 1);
+    const again = i > last / 2 && route.stops.indexOf(id) < i, mean = i >= out || again ? 0 : level(WAIT[kindOf(w, route, i)], h) * peak * ((out - i) / out < 0.08 ? 0.3 : (out - i) / out < 0.15 ? 0.6 : 1);
     let n = 0; for (let p = q(), e = Math.exp(-mean); p > e && n < MOST; n++) p *= q(); // by chance around the average, so a stop with one or two on average is really empty now and then
     if (i === 0 && n === 0) n = 1; // somebody always waits at the terminal
     return { i, stop: w.stops[id], n, runners: n && i && q() < 0.12 ? 1 : 0, bell: 170 + q() * 80, here: null, line: null, shelter: false, phase: 'wait', doorU: 4.55, rung: false, served: false };

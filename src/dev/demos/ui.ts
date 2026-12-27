@@ -89,10 +89,10 @@ const SHOP: ShopItem[] = [
 
 // ---- duty mode
 const T = (a: number, b: number, sec = 0) => a * 3600 + b * 60 + sec;
-const SHORT: DutyPlan = { kind: 'short', signOn: T(21, 50), signOff: T(24, 45), trips: [{ dep: T(22, 20), arr: T(23, 18), last: false }, { dep: T(23, 30), arr: T(24, 26), last: true }] };
+const SHORT: DutyPlan = { kind: 'short', signOn: T(21, 50), signOff: T(24, 45), trips: [{ dep: T(22, 20), arr: T(23, 18), loop: 0, last: false }, { dep: T(23, 30), arr: T(24, 26), loop: 0, last: true }] };
 const PLANS: DutyPlan[] = [SHORT,
-  { kind: 'early', signOn: T(5, 20), signOff: T(13, 40), trips: [[5, 50, 6, 45], [7, 0, 8, 5], [8, 20, 9, 25], [10, 10, 11, 10], [11, 25, 12, 25], [12, 30, 13, 20]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), last: false, rest: i === 2 })) },
-  { kind: 'late', signOn: T(15, 45), signOff: T(24, 45), trips: [[16, 15, 17, 20], [17, 35, 18, 45], [19, 30, 20, 30], [20, 45, 21, 45], [22, 5, 23, 5], [23, 30, 24, 26]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), last: i === 5, rest: i === 1 })) }];
+  { kind: 'early', signOn: T(5, 20), signOff: T(13, 40), trips: [[5, 50, 6, 45], [7, 0, 8, 5], [8, 20, 9, 25], [10, 10, 11, 10], [11, 25, 12, 25], [12, 30, 13, 20]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), loop: 0, last: false, rest: i === 2 })) },
+  { kind: 'late', signOn: T(15, 45), signOff: T(24, 45), trips: [[16, 15, 17, 20], [17, 35, 18, 45], [19, 30, 20, 30], [20, 45, 21, 45], [22, 5, 23, 5], [23, 30, 24, 26]].map(([a, b, c, d], i) => ({ dep: T(a, b), arr: T(c, d), loop: 0, last: i === 5, rest: i === 1 })) }];
 const HUDS: Record<string, DutyHud> = {
   signon: { stage: 'signon', clock: T(21, 50, 12), line: 'Sign on at the desk', due: null, trip: 0, trips: 2, skip: null, jobs: [] },
   check: { stage: 'check', clock: T(21, 56), line: 'Walk round the bus: check the left mirror', due: T(22, 20), trip: 0, trips: 2, skip: null, jobs: [] },

@@ -4,6 +4,7 @@ import type { BusStop, PedKind, RouteDef } from '../core/types';
 import { clamp, damp, lerp } from '../core/shared';
 import type { Game, Pax } from './api';
 import { arrived, left, newFolk, pickKind, walk, type Folk } from './pax/folk';
+import { TOLERANCE } from './duty/api';
 import { dutyDest, dutyPlans, outAt } from './pax/crowds';
 import { createInside } from './pax/inside';
 import { KERB, gate, hash, hasShelter, local, makePlans, pavement, places, slot, world, type Plan } from './pax/stop';
@@ -14,10 +15,10 @@ import { createTalk } from './pax/talk';
 interface Exchange { plan: Plan; t: number; total: number; hid: Folk[] /* counted riders who get off */; offT: number; hidT: number; inT: number; ahead: Folk | null; ran: boolean; fin: boolean; full: boolean; pace: number; edgeF: number; edgeR: number }
 
 /** Somebody on board, as it is put away with a trip: who, and where they get off. */ export type Rider = [kind: PedKind, seed: number, dest: number];
-export interface PaxPlus extends Pax { /** Everybody on board. */ riders(): Rider[]; /** Duty: these sit in the bus when the trip goes on. Before shift:start. */ resume(l: Rider[]): void; /** Duty: is there a reason to stop at the i-th stop of the route? Somebody waits there (or did, until the bus went past), or the bell has rung for it. */ wants(i: number): boolean }
+export interface PaxPlus extends Pax { /** Everybody on board. */ riders(): Rider[]; /** Duty: these sit in the bus when the trip goes on. Before shift:start. */ resume(l: Rider[]): void; /** Duty: is there a reason to stop at the i-th stop of the route? Somebody waits there (or did, until the bus went past), or the bell has rung for it. */ wants(i: number): boolean; /** Duty: nobody waits at the i-th stop any more, and whoever wanted to get off there gets off at the next one. false = the bus is there already. */ close(i: number): boolean; /** Duty: so many more people wait at the i-th stop. */ more(i: number, n: number): boolean }
 export function createPax(g: Game): PaxPlus {
   const low = g.quality.tier === 'low', MAX = low ? 20 : 30, RIDE = low ? 10 : 22, SEE = low ? 110 : 170, W = g.world;
-  let plans: Plan[] = [], route: RouteDef | null = null, inside = createInside(g.bus.model), X: Exchange | null = null, slowT = 0, bumpT = -9, served = -1, lx = 0, lz = 0, vx = 0, vz = 0;
+  let plans: Plan[] = [], route: RouteDef | null = null, inside = createInside(g.bus.model), X: Exchange | null = null, slowT = 0, bumpT = -9, served = -1, shutAt = -1 /* the stop that control has closed */, lx = 0, lz = 0, vx = 0, vz = 0;
   const on: Folk[] = [], street: Folk[] = [], leaving: Folk[] = [], talk = createTalk(g, () => shock.calm), shock = createShock(g, talk), B = new THREE.Matrix4(), v3 = new THREE.Vector3(), uv = { u: 0, l: 0 }, pt = { x: 0, z: 0 }, spot = { x: 0, y: 0, z: 0, hd: 0 }, push = { x: 0, z: 0, nx: 0, nz: 0, hit: null as never }, view = new THREE.Vector3();
   if (W.stops.length) pavement(W, W.stops[0]); // measures all pavements once, while the game still loads
   const drop = <T>(a: T[], x: T) => { const i = a.indexOf(x); if (i >= 0) a.splice(i, 1); }, free = (p: Folk) => { if (p.h) { g.crowd.free(p.h); p.h = null; } }, rain = () => g.env.rain > 0.12;
@@ -104,13 +105,13 @@ export function createPax(g: Game): PaxPlus {
   function toExit(p: Folk) { p.st = 'exit'; p.side = p.z > inside.rz || p.y > 2 ? 1 : -1; p.gx = 1e9; p.pace = 1.35; if (p.seat < 0 && p.stand < 0) p.y = inside.floor(p.z); if (!leaving.includes(p)) leaving.push(p); }
   const far = (p: Folk) => Math.abs(p.z - inside.rz) + Math.abs(p.x) + (p.y > 2 ? 9 : 0) + (p.seat >= 0 ? 0.6 : 0);
   function chooseStop(i: number, r: number) { // three or four stops on average, never too many for one door
-    if (g.duty.on && route) return dutyDest(W, route, i, g.env.hour, r, (j) => on.reduce((n, p) => n + +(p.dest === j), 0));
+    if (g.duty.on && route) { const to = dutyDest(W, route, i, g.env.hour, r, (j) => on.reduce((n, p) => n + +(p.dest === j), 0)); return to === shutAt ? to + 1 : to; }
     const end = route ? route.stops.length - 1 : i; let j = i + 1; while (j < end && r > 0.24) { r = (r - 0.24) / 0.76; j++; } while (j < end && on.reduce((n, p) => n + +(p.dest === j), 0) >= 9) j++; return Math.min(end, Math.max(j, i + 1));
   }
   function tapped(p: Folk) {
     drop(street, p); on.push(p); self.aboard++; g.bus.cab.tap?.(); g.events.emit('pax:tap', { kind: p.card, ok: true }); g.events.emit('pax:board', { count: 1, total: self.aboard }); p.dest = chooseStop(X?.plan.i ?? Math.max(0, served) /* tapped while the bus already rolled */, (p.seed % 997) / 997); findPlace(p); toPlace(p);
     if (p.ran) { talk.say('thank_you', p, false, true); p.ran = false; } // the shift gives the points
-    else if (p.r < 0.4) talk.say(g.shift.late > 75 ? 'board_complain_late' : 'board_greet', p); else if (self.aboard > cap() * 0.9) talk.say('full_bus', on);
+    else if (p.r < 0.4) talk.say(g.shift.late > (g.duty.on ? TOLERANCE.late : 75) ? 'board_complain_late' : 'board_greet', p); else if (self.aboard > cap() * 0.9) talk.say('full_bus', on);
   }
   function swap() { // another bus: same people, new seats
     inside = createInside(g.bus.model); for (const p of street.slice()) if (p.aboard) { free(p); drop(street, p); } leaving.length = 0; for (const p of on) p.seat = p.stand = -1; for (const p of on) { findPlace(p); sitDown(p); if (!placeOf(p)) free(p); }
@@ -228,7 +229,7 @@ export function createPax(g: Game): PaxPlus {
   g.events.on('stop:missed', ({ stop }) => { for (const p of plans) if (p.stop === stop && p.here?.length && p !== X?.plan && (!g.duty.on || p.i === g.shift.next /* a loop calls here twice */)) giveUp(p); });
   g.events.on('shift:start', () => { if (g.duty.on) route = null; }); // the next trip of the same service: new people
 
-  function clear() { const walk = g.duty.on ? street.filter((p) => p.st === 'away' && p.cross <= 0 && !arrived(p)) : []; for (const p of on) free(p); for (const p of street) if (!walk.includes(p)) free(p); on.length = street.length = leaving.length = 0; street.push(...walk); plans = []; X = null; served = -1; self.aboard = self.wantOff = 0; self.progress = 0; talk.reset(); shock.clear(); lx = lz = vx = vz = 0; }
+  function clear() { const walk = g.duty.on ? street.filter((p) => p.st === 'away' && p.cross <= 0 && !arrived(p)) : []; for (const p of on) free(p); for (const p of street) if (!walk.includes(p)) free(p); on.length = street.length = leaving.length = 0; street.push(...walk); plans = []; X = null; served = shutAt = -1; self.aboard = self.wantOff = 0; self.progress = 0; talk.reset(); shock.clear(); lx = lz = vx = vz = 0; }
   /** Duty, a trip is over: the bus is empty, those who got off just now walk on, nobody waits any more. */
   function over() {
     for (const p of on) free(p); on.length = leaving.length = 0; for (const p of plans) if (p.here) take(p); for (const p of street.slice()) if (p.st !== 'out' && p.st !== 'away') { free(p); drop(street, p); }
@@ -241,6 +242,8 @@ export function createPax(g: Game): PaxPlus {
     get done() { return !X || X.fin; },
     get runner() { let t = 0; for (const p of street) if (p.st === 'run') { const s = left(p) / p.pace + 0.6; if (!t || s < t) t = s; } return t; },
     waiting(stop: BusStop) { let n = 0; for (const p of plans) if (p.stop === stop && !p.served && (!g.duty.on || p.i === g.shift.next)) n += p.here ? p.here.length : p.n; return n; },
+    close(i: number) { const p = plans[i]; if (!p || p.served || p.here?.length || i >= plans.length - 1) return false; p.n = p.runners = 0; shutAt = i; for (const f of on) if (f.dest === i) f.dest = i + 1; return true; },
+    more(i: number, n: number) { const p = plans[i]; if (!p || p.served || p.here || i === shutAt) return false; p.n = Math.min(14, p.n + n); return true; },
     wants(i: number) { const p = plans[i]; return !p || p.i === plans.length - 1 || p.rung || p.phase === 'gone' || (p.here ? p.here.length : p.n) > 0 && self.aboard < cap(); },
     exchange(stop: BusStop, last: boolean) { if (X?.plan.stop === stop) return; if (X) rollAway(); if (!route) return; frame(); begin(stop, last); },
     near(x: number, z: number, r: number) { for (const p of street) if (!p.aboard && Math.abs(p.x - x) < r && Math.abs(p.z - z) < r) return true; return false; },

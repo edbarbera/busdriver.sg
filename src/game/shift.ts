@@ -67,7 +67,7 @@ export function createShift(g: Game): Shift {
     const hb = Math.max(0, brake - 3.8), hl = v > 4 ? Math.max(0, lat - 2.6) : 0, hard = 0.008 * hb + 0.003 * hb * hb, turn = 0.018 * hl + 0.03 * hl * hl, n = hard + turn + 0.004 * Math.max(0, fidget - 5);
     if (n > 0) { spill(n * dt); ripple.brake += hard * dt; ripple.turn += turn * dt; } else { if (ripple.brake > tally.brakeBy) { tally.brakeBy = ripple.brake; tally.brakeAt = here(); } if (ripple.turn > tally.turnBy) { tally.turnBy = ripple.turn; tally.turnAt = here(); } ripple.brake *= 1 - dt * 2; ripple.turn *= 1 - dt * 2; }
     if (slosh > 0.035 || (slosh > 0.004 && n === 0)) { self.comfort = Math.max(0, self.comfort - slosh); slosh = 0; }
-    const top = 1 - 0.15 * clamp((self.late - tardy()) / 240, 0, 1); // nobody is at ease on a late bus, but it costs little
+    const top = 1 - 0.15 * clamp((self.late - tardy()) / (8 * tardy()), 0, 1); // nobody is at ease on a late bus, but it costs little
     if (n === 0) { if (self.comfort < top) self.comfort = Math.min(top, self.comfort + dt * (v > 2 ? 0.0027 : 0.0015)); else self.comfort = Math.max(top, self.comfort - dt * 0.002); }
     if (v > 2) { sum += self.comfort * dt; sumT += dt; }
     if (v > 4 && n === 0) { smooth += dt; if (smooth > 30) { smooth = 0; g.points(20, 'Smooth driving'); } }

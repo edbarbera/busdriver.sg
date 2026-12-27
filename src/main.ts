@@ -69,7 +69,7 @@ async function boot() {
   const saved = save.going && (save.going.duty || Date.now() - save.going.t < 43200e3) && world.routes.some((r) => r.id === save.going!.id) ? save.going : (save.going = undefined); // a shift put away half way, not older than 12 hours; a duty has no age, its clock stands while the page is closed
   const back = !!saved && fresh20('back') > 0, direct = !back && (params.has('free') || params.has('route') || params.has('race') || params.has('duty')); // back = this page was just reloaded because the picture was lost
   const at = params.get('at')?.split(',').map(Number), start = saved && !direct && !at ? ([saved.x, saved.z, saved.h] as [number, number, number]) : at ? ([at[0], at[1], at[2] ?? 0] as [number, number, number]) : startAt(params.has('duty') ? dutyRoute({ world }) : world.routes.find((r) => r.id === params.get('route')) ?? r0); await rest();
-  const hud = createHud(ui, world, events, input); hud.setVisible(false); hud.setGround(world.cover); hud.configure({ subtitles: save.settings.subtitles, onSkip: () => g.duty.skip(), onKey: (n) => g.duty.term?.press(n) }); input.configure({ steer: save.settings.steer, invertY: save.settings.invertY });
+  const hud = createHud(ui, world, events, input); hud.setVisible(false); hud.setGround(world.cover); hud.configure({ subtitles: save.settings.subtitles, onSkip: () => g.duty.skip(), onKey: (n) => g.duty.term?.press(n), onJob: (id) => g.duty.job(id), onTerm: () => g.duty.term?.toggle() }); input.configure({ steer: save.settings.steer, invertY: save.settings.invertY });
   let saveT = 0, seed = 20261222;
   const g: Game = {
     scene, camera, renderer, world, events, quality, time: 0, env: sky.env, dt: 0, mode: 'title' as Mode, paused: false, view: 'chase', stream, sky, input, hud, menus, audio: null, voices: null, save, persist() { saveT = 0.5; },
@@ -107,7 +107,7 @@ async function boot() {
   const fresh = () => world.routes.find((r) => !save.routes[r.id]?.stars) ?? r0;
   /** Put the running shift away, so that it can be picked up again from the title, also after the phone has closed the page. */
   const putAway = () => {
-    if (g.duty.on) { const kept = g.duty.keep(), p = g.duty.plan, r = dutyRoute(g); if (kept && p) save.going = { id: r.id, t: Date.now(), x: bus.x, z: bus.z, h: bus.heading, next: g.duty.stage === 'trip' && g.shift.route ? world.stops[r.stops[g.shift.next]].name : '', s: null, duty: { kind: p.kind, kept } }; return; }
+    if (g.duty.on) { const kept = g.duty.keep(), p = g.duty.plan, r = dutyRoute(g); if (kept && p) save.going = { id: r.id, t: Date.now(), x: bus.x, z: bus.z, h: bus.heading, next: g.duty.stage === 'trip' && g.shift.route ? world.stops[g.shift.route.stops[g.shift.next]].name : '', s: null, duty: { kind: p.kind, kept } }; return; }
     const r = g.shift.route; if (!r) return; const s = g.shift.keep(); save.going = s ? { id: r.id, t: Date.now(), x: bus.x, z: bus.z, h: bus.heading, next: world.stops[r.stops[(s as { next: number }).next]].name, s } : undefined;
   };
   const begin = async (route: RouteDef | null, fly: boolean, half?: Going) => {

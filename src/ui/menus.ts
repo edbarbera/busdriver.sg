@@ -20,6 +20,7 @@ import type { BusKind, BusStop, EventBus, RouteDef, SaveData, ShiftResult } from
 import { DUTY_ROUTE, TOLERANCE, type DutyKind, type DutyPlan, type DutyReport } from '../game/duty/api';
 import type { Action, Input, Nav } from '../core/input';
 import { clamp } from '../core/shared';
+import { playTime } from '../game/duty/timetable';
 import { calm, esc, h, hhmm, mmss, money, stopName } from './dom';
 import { busSide, ICON, picture, STAR, stars, type IconName } from './icons';
 import { led, ledReady } from './led';
@@ -46,11 +47,11 @@ export interface Menus {
 
 const OWN: Record<ShopKind, keyof Pick<SaveData, 'buses' | 'liveries' | 'horns' | 'ornaments'>> = { bus: 'buses', livery: 'liveries', horn: 'horns', ornament: 'ornaments' };
 const TABS: [ShopKind, string][] = [['bus', 'Buses'], ['livery', 'Liveries'], ['horn', 'Horns'], ['ornament', 'Dashboard']];
-const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Brake hard, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['N', 'Skip a wait on duty'], ['G', 'Duty: radio to control'], ['T', 'Duty: announcement'], ['V', 'Duty: wipers'], ['B', 'Duty: aircon'], ['Tab', 'Duty: terminal, then 1 to 6'], ['Esc', 'Pause']];
+const KEYS: [string, string][] = [['W S', 'Go and brake'], ['A D', 'Steer'], ['F', 'Doors'], ['E', 'Get on or off, talk, pick up'], ['H', 'Horn'], ['Space', 'Brake hard, or jump on foot'], ['Z X', 'Signal left and right'], ['C', 'Camera'], ['L', 'Lights'], ['Q R', 'Radio'], ['K', 'Kneel the bus'], ['M', 'Map'], ['P', 'Photo'], ['Shift', 'Sprint'], ['N', 'Skip a wait on duty'], ['G', 'Duty: radio to control'], ['T', 'Duty: announcement'], ['V', 'Duty: wipers'], ['B', 'Duty: aircon'], ['Tab', 'Duty: terminal, then click on it'], ['Esc', 'Pause']];
 const DUTY: Record<DutyKind, { name: string; text: string; /** Rough sign-on and sign-off, until the game hands over its plans. */ rough: [number, number] }> = {
-  short: { name: 'Short duty', text: 'Two trips late in the evening. The second one is the last bus.', rough: [79800, 88200] },
-  early: { name: 'Early duty', text: 'The first bus of the day, then the morning peak. Home for lunch.', rough: [19800, 49500] },
-  late: { name: 'Late duty', text: 'Evening peak, a meal break, and on until the last bus.', rough: [57600, 88200] },
+  short: { name: 'Short duty', text: 'One trip, late in the evening: the last bus.', rough: [82800, 88200] },
+  early: { name: 'Early duty', text: 'The first bus of the day, then one in the morning peak. Home before the sun gets rude.', rough: [19200, 31500] },
+  late: { name: 'Late duty', text: 'One in the evening peak, a meal break, and one through the lights of the city.', rough: [63000, 76500] },
 };
 /** A length of time to plan with, to the quarter of an hour. */
 const about = (s: number) => { const q = Math.max(1, Math.round(s / 900)), H = q >> 2, m = (q & 3) * 15; return [H ? `${H} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' '); };
@@ -122,9 +123,9 @@ export function createMenus(root: HTMLElement, events: EventBus, input: Input): 
 
   // ---- the three duties, as they hang on the board in the depot
   function duties(o: TitleOptions) {
-    const card = (k: DutyKind) => { const D = DUTY[k], p = o.duties?.find((x) => x.kind === k), [a, b] = p ? [p.signOn, p.signOff] : D.rough, drive = p ? p.trips.reduce((n, t) => n + t.arr - t.dep, 0) + (p.trips.length ? p.trips[0].dep - p.signOn + p.signOff - p.trips[p.trips.length - 1].arr : 0) : 0;
-      return `<button class="duty" data-duty="${k}"${k === 'short' ? ' data-first' : ''}><b class="nm">${D.name}</b><span class="tm">${hhmm(a)}<i>to</i>${hhmm(b)}</span><span class="ab">${p ? `${p.trips.length} ${p.trips.length === 1 ? 'trip' : 'trips'}, about` : 'About'} ${about(b - a)}${drive && b - a - drive > 1200 ? `, or ${about(drive)} without the waiting` : ''}</span><span class="tx">${D.text}</span><span class="go">Sign on</span></button>`; };
-    show('duty', 'duties', `${head(`Duty on ${DUTY_ROUTE}`)}<div class="ns-scroll"><p class="in">${o.going?.duty ? 'You have a duty half done. Signing on again starts a new one instead.' : 'A day at work in real time, from sign-on to sign-off. Quit when you like, your duty is kept.'}</p><div class="cards">${(['short', 'early', 'late'] as const).map(card).join('')}</div></div>`, () => title(o));
+    const card = (k: DutyKind) => { const D = DUTY[k], p = o.duties?.find((x) => x.kind === k), [a, b] = p ? [p.signOn, p.signOff] : D.rough, play = p ? Math.max(5, Math.round(playTime(p) / 300) * 5) : 0;
+      return `<button class="duty" data-duty="${k}"${k === 'short' ? ' data-first' : ''}><b class="nm">${D.name}</b><span class="tm">${hhmm(a)}<i>to</i>${hhmm(b)}</span><span class="ab">${p ? `${p.trips.length} ${p.trips.length === 1 ? 'trip' : 'trips'}, about ${play} min to play` : `About ${about(b - a)}`}</span><span class="tx">${D.text}</span><span class="go">Sign on</span></button>`; };
+    show('duty', 'duties', `${head(`Duty on ${DUTY_ROUTE}`)}<div class="ns-scroll"><p class="in">${o.going?.duty ? 'You have a duty half done. Signing on again starts a new one instead.' : 'A day at work, from sign-on to sign-off. The clock runs five times as fast as yours. Quit when you like, your duty is kept.'}</p><div class="cards">${(['short', 'early', 'late'] as const).map(card).join('')}</div></div>`, () => title(o));
     on('[data-duty]', (b) => o.onDuty!(b.dataset.duty as DutyKind)); focus();
   }
 

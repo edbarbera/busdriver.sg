@@ -8,7 +8,9 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 | `src/game/duty/api.ts` | The contract: stages, plan, totals, report, yard. Change it only together with everybody who reads it |
 | `src/game/duty.ts`, `src/game/duty/` | The state machine and the duty clock, a layer above `shift.ts` |
 | `src/game/duty/check.ts` | Before the bus may leave: seven things round it, six in the cab, and what may be broken |
+| `src/game/duty/loops.ts` | The short loops that the trips drive, cut out of 121 |
 | `src/game/duty/tasks.ts` | The small jobs beside the driving: radio, announcements, aircon, wipers, lamps, warning lights, cards, doors |
+| `src/game/duty/orders.ts` | What control wants when it calls. Every call ends in something to do |
 | `src/game/duty/terminal.ts`, `tap.ts` | The captain's terminal: its pages and keys, messages from control, reports, the sign, tickets. `tap.ts` turns a click on the glass into a key |
 | `src/actors/cockpit/console.ts` | How a `TermView` is painted, for the screen on the dash and the panel on the picture |
 | `src/game/foot/climb.ts` | Getting in and out through the captain's eyes (also outside a duty) |
@@ -23,8 +25,11 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 
 ## Decisions
 - Times are seconds since midnight and run past 86400, so the last bus (2330) can come back after midnight.
-- The clock runs 1:1 in a duty; the sky, the peak hours and the traffic follow it through `g.env.hour`.
-- One captain does not work 0550 to 2330: `early`, `late`, and `short` (two trips, the second one is the last bus).
+- A duty is short to play and long on the clock. The clock runs `PACE` = 5 times as fast as real time; the sky, the peak hours and the traffic follow it through `g.env.hour`. A wait between two trips is over in `FLY` = 40 s, however long it is. Before the first departure the clock slows down instead of running past it, so nobody misses the bus while looking for a key.
+- Everything called late, early, clock, plan or timetable is in seconds of that clock. Everything that hurries the player (jobs, holding, dwell) is in real seconds.
+- A trip is a short working of 121, not the whole line: 17.6 km take 55 minutes. `loops.ts` cuts three loops out of it (2.7, 3.7 and 5.1 km; 5, 7 and 10 stops), out of the terminal and home on the other side of the same streets. The whole line is still an ordinary shift.
+- One captain does not work 0550 to 2330: `short` (one trip, the last bus, about 15 min to play), `early` (two trips, 20 min) and `late` (two trips with the meal between them, 25 min).
+- On a trip of a duty the traffic lights see the bus coming (`flow.ts`), as bus priority signals do. Waiting at red was a third of a trip.
 - The yard is invented, with BAS LAH branding only. The real depot is probably outside the map.
 - The yard is one way round: in by the mouth about 90 m after the first stop, past the gate into the bay, on round past the same gate, and out by the mouth before the stop. So `gate` lies on the way in and on the way out, and nobody reverses. `way()` in `plan.ts` is the line to drive.
 - The yard is always in the world, also in free roam. `mayStand()` tells the coach and the angry uncle that a bus may be left there.
@@ -36,15 +41,17 @@ One realistic day of a bus captain on service 121, from sign-on to the last bus.
 | `signon` | on foot to the desk: breathalyser, then sign on | signed on |
 | `check` | on foot round the bus, one press each; then the cab: seat, engine, captain number and sign on the terminal, wipers (V), parking brake (Space). Up to two things are broken: call the workshop (3 min on the clock) or leave it | all done. Pressing the pedal in the cab without the walk starts the engine at once, and is a complaint |
 | `runout` | bay, gate, stand, off service | the bus stands at the stand or at the first stop |
-| `layover` | looks through the saloon, cleans the windscreen, buys a drink, waits; the skip button (N) leaves the wait out | 90 s before the departure, with the captain in the bus |
+| `layover` | looks through the saloon, cleans the windscreen, buys a drink, waits; the skip button (N) leaves the wait out | 4 min (48 real seconds) before the departure, with the captain in the bus |
 | `trip` | `shift.ts`, and the small jobs of `tasks.ts` | `shift:end` |
-| `break` | gets off, eats at the rest corner; can be skipped (N) | 5 min before the next departure |
+| `break` | gets off, eats at the rest corner; can be skipped (N) | 10 min before the next departure |
 | `runin`, `park` | gate, then bay | the bus stands in the bay with shut doors |
 | `signoff` | parking brake, log off at the terminal, engine off, saloon, new damage, charger or fuel, lost property, key | `duty:end` |
 
 - Timetable and pay: `src/game/duty/timetable.ts`, with sources and dates. Pay = hours of the plan x $18, less fines, never below zero. A trip pays nothing by itself in a duty, and fines off service come from the same pay. Whoever signs off early (pause menu) is paid up to that minute.
-- Small jobs: `DutyHud.jobs`, at most three at once, each with a key (G radio, T announcement, V wipers, L lights, B aircon) and 22 to 60 s. Something new comes 32 to 62 s of driving after the last one; the aircon, the glass and the lamps follow the weather, the hour and the number of people. Left undone they cost a small complaint and a line on the sheet, never the trip.
-- The terminal: Tab takes it and puts it away, the number keys or a click press its keys, Backspace goes back. `DutyTerm.at` says how it is shown: `cab` (the camera leans over to the real one: driver's view, bus standing) or `pad` (a panel over the speed). It opens on the page the most urgent job is about, and `DutyJob.path` holds the keys for it; the next one has a yellow frame. It puts itself away after 14 s.
+- Small jobs: `DutyHud.jobs`, at most three at once, each with a key (G radio, T announcement, V wipers, L lights, B aircon) and 22 to 60 s. Something new comes 16 to 30 s of driving after the last one; the aircon, the glass and the lamps follow the weather, the hour and the number of people. Left undone they cost a small complaint and a line on the sheet, never the trip.
+- A call from control: the terminal opens on it, G or a click answers. Control says what it wants, the captain accepts or refuses on the terminal, and then does it: drive below 40, hold at a stop, pass a closed stop, collect the passengers of a broken bus, one horn, restart the sign, set the aircon, print a list for the inspector, ask for lost property, show where the bus is, switch the headlights. `orders.ts` has them all; `__tasks.come('closed')` in the console raises one.
+- The terminal is made for the mouse. A click on one of the small jobs on the left does it or opens the page for it. `TermKey.at` puts something to click anywhere on the screen (large answers, seats on the plan of the bus, stops of the line, coins for the change); keys without it sit at the bottom and also listen to the number keys.
+- Tab takes the terminal and puts it away, as does the button over the speed; Backspace goes back. `DutyTerm.at` says how it is shown: `cab` (the camera leans over to the real one: driver's view, bus standing) or `pad` (a panel over the speed). It opens on the page the most urgent job is about, and `DutyJob.path` holds the keys for it; the next one has a yellow frame. It puts itself away after 14 s.
 - In a duty the sign outside is the captain's: only the terminal calls `setBlind`, `shift.ts` does not. "Last bus" before the last trip, "Off service" on the way home; forgotten, somebody complains.
 - What comes up on the terminal is part of the same list as the other small jobs (`Happening`), so there is never more than one new thing at a time. A promise to hold at the next stop counts 20 s with the doors open.
 - Kept with a duty that is put away: captain number, signed on or not, sign, tickets sold. Messages are not.
