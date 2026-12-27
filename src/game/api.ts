@@ -124,6 +124,8 @@ export interface Game extends Ctx {
   shake(k: number): void;
   /** Look at this for a moment (door boarding, otters, new unlock). Ends by itself. */
   glance(x: number, y: number, z: number, seconds: number): void;
+  /** Look from the first three numbers at the next three, fov. null gives the camera back. */
+  look(v: number[] | null): void;
   /** On foot: turn the view there while the player does not look around. Call every frame. */
   face(x: number, z: number): void;
   /** One of the lines for a situation; falls back silently when nobody has one or it was just used. pos = in the street. */

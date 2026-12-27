@@ -46,8 +46,10 @@ export function planDuty(kind: DutyKind, run: number): DutyPlan {
   return { kind, signOn: trips[0].dep - PREP, signOff: trips[trips.length - 1].arr + CLOSE, trips };
 }
 
-/** Dollars an hour. The whole rule: the hours of the plan times this, less the fines, never below zero. No points, no tips; whoever skips a break is paid for it all the same, and whoever signs off early is paid up to that minute. */
+/** Dollars for each small job done beside the driving (tasks.ts, check.ts). Enough to notice on the sheet, not enough to drive for. */
+export const EXTRA = 0.2;
+/** Dollars an hour. The whole rule: the hours of the plan times this and the extra for work done, less the fines, never below zero. No points, no tips; whoever skips a break is paid for it all the same, and whoever signs off early is paid up to that minute. */
 export const RATE = 18;
-export const payFor = (p: DutyPlan, fines: number, until = p.signOff) => Math.max(0, Math.round(((Math.max(0, Math.min(until, p.signOff) - p.signOn) / H) * RATE - fines) * 100) / 100);
+export const payFor = (p: DutyPlan, fines: number, extra: number, until = p.signOff) => Math.max(0, Math.round(((Math.max(0, Math.min(until, p.signOff) - p.signOn) / H) * RATE + extra - fines) * 100) / 100);
 /** 23:30, also after midnight. */
 export const hhmm = (t: number) => `${String(Math.floor(t / H) % 24).padStart(2, '0')}:${String(Math.floor(t / M) % 60).padStart(2, '0')}`;

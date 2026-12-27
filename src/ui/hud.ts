@@ -7,6 +7,7 @@
 //
 // While s.duty is set: 24 hour duty clock and trip in the corner, no points, money or grades. Stage 'trip' keeps the route strip; every other stage has the
 // duty board in its place with DutyHud.line, the one thing to do. In a trip the line shows under the strip, unless it only repeats the next stop ("Drive to ...").
+// DutyHud.jobs are the small jobs beside the driving: a short list on the left, each with its key and a line that runs out.
 // DutyHud.skip shows a button (key N; a pad does it from the pause menu) that calls configure({ onSkip }).
 import './theme.css';
 import './hud.css';
@@ -51,6 +52,7 @@ export const OFFENCE: Record<GameEvents['offence']['kind'], string> = { redlight
 export const STAGE: Record<DutyStage, string> = { signon: 'Sign on', check: 'Walkaround check', runout: 'Off service', layover: 'Layover', trip: 'In service', break: 'Meal break', runin: 'Off service', park: 'Back in the yard', signoff: 'Sign off' };
 /** What DutyHud.due is, in each stage. */
 const DUE: Record<DutyStage, string> = { signon: 'due', check: 'departs', runout: 'departs', layover: 'departs', trip: 'due', break: 'ends', runin: 'due', park: 'due', signoff: 'due' };
+const NONE: DutyHud['jobs'] = [];
 /** Seconds before a time that matters when the countdown starts. */
 const CLOSE = 600;
 const PADKEY: Record<string, string> = { door: 'A', use: 'X', camera: 'Y', horn: 'L3', indL: 'LB', indR: 'RB', map: 'View', pause: 'Menu', lights: '↑', kneel: '↓', radio: '→', photo: 'R3', jump: 'A' };
@@ -77,7 +79,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
 <section class="zone"><svg viewBox="-4.1 -10.4 8.2 20.8"><rect x="-4.1" y="-10.4" width="8.2" height="20.8" rx=".5" fill="#3a4043"/><path d="M-4.1 -9.9a.5.5 0 0 1 .5-.5H-2v20.8h-1.6a.5.5 0 0 1-.5-.5z" fill="#b9b2a2"/><path d="M-2 -10.4v20.8" stroke="#f1ede0" stroke-width=".22"/><rect x="-3.9" y="-1.5" width="1.3" height="7.5" rx=".2" fill="#00694c"/>
 <g class="box" fill="none" stroke="#f6c21a"><rect x="-1.65" y="-6.9" width="3.3" height="13.8" stroke-width=".2"/><path d="M-1.65 -6.2h3.3" stroke-width=".5"/></g><g class="busy"><rect x="-1.25" y="-6" width="2.5" height="12" rx=".45" class="bb"/><rect x="-1" y="-5.7" width="2" height="1.1" rx=".25" class="bg"/><path d="M-1.25 -5.2v1.3M-1.25 -.3v1.3" class="bd"/></g></svg>
 <div class="read"><b class="m"></b><span class="say"></span><i class="hold"><i></i></i></div></section>
-<div class="prompt"><span class="k"></span><span class="t"></span></div>
+<ul class="jobs" aria-live="polite"></ul><div class="prompt"><span class="k"></span><span class="t"></span></div>
 <div class="hint" role="status"><div class="av">${MEI}</div><div class="bd"><small>Auntie Mei</small><p></p></div><div class="ks"></div></div>
 <div class="choice" role="group" aria-label="Pick a job"><div class="av">${MEI}</div><p></p><div class="opts"></div><i class="left"></i></div>
 <div class="arrow"><i><svg viewBox="0 0 24 24"><path d="M12 2l8.5 17.5L12 15.5 3.5 19.5z" fill="currentColor"/></svg></i><span><b></b><small></small></span></div>
@@ -117,7 +119,17 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
   const canSkip = () => visible && !!onSkip && !!last?.duty?.skip && (last.mode === 'drive' || last.mode === 'walk') && !full.open && !root.querySelector('.ns-menus:not([hidden])');
   skipB.addEventListener('pointerdown', (e) => { e.preventDefault(); if (canSkip()) onSkip!(); });
   addEventListener('keydown', (e) => { if (e.code === 'KeyN' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && canSkip()) onSkip!(); });
+  const jobBox = $('.jobs'), jobs = new Map<string, { el: HTMLElement; text: string; left: number; dev: string }>();
+  function stepJobs(l: DutyHud['jobs']) {
+    for (const [id, j] of jobs) if (!l.some((x) => x.id === id)) { jobs.delete(id); delete j.el.dataset.in; setTimeout(() => j.el.remove(), 260); }
+    for (const x of l) {
+      let j = jobs.get(x.id); if (!j) { j = { el: h('li', '', '<span class="k"></span><span class="t"></span><i></i>', jobBox), text: '', left: -1, dev: '' }; jobs.set(x.id, j); void j.el.offsetWidth; j.el.dataset.in = '1'; }
+      if (j.dev !== input.device) { j.dev = input.device; j.el.firstElementChild!.innerHTML = glyphs(x.key, KEY_ACTION[x.key], input.device); } if (j.text !== x.text) { j.text = x.text; j.el.children[1].textContent = x.text; }
+      const k = x.of ? Math.round((x.left / x.of) * 100) / 100 : 0; if (k !== j.left) { j.left = k; (j.el.lastElementChild as HTMLElement).style.transform = `scaleX(${k})`; j.el.toggleAttribute('data-soon', x.of > 0 && x.left < 9); }
+    }
+  }
   function stepDuty(d: DutyHud | null, s: HudState) {
+    stepJobs(d?.jobs ?? NONE);
     if (!!d !== dutyWas) { dutyWas = !!d; onDuty(dutyWas); objIn(objHas && !d); if (d) { pops.replaceChildren(); deltas.replaceChildren(); stamp.classList.remove('hit'); } }
     if (!d) { boardIn(false); todoIn(false); skipIn(false); return; }
     const riding = d.stage === 'trip' && !!s.route, left = d.due === null ? NaN : d.due - d.clock, close = left <= CLOSE /* however late */, next = s.route ? names[Math.min(s.route.next, names.length - 1)] : '';
@@ -159,7 +171,7 @@ export function createHud(root: HTMLElement, world: World, events: EventBus, inp
     picked = o?.pick ?? null; card.toggleAttribute('data-in', !!o); el.toggleAttribute('data-choice', !!o); if (!o) return; card.querySelector('p')!.textContent = o.text; const box = card.querySelector('.opts')!; box.textContent = '';
     o.items.forEach((q, i) => { const b = h('button', '', `<kbd class="ns-key"><span>${i + 1}</span></kbd><span><b>${esc(q.text)}</b><small>${esc(q.note)}</small></span>`, box as HTMLElement); b.addEventListener('pointerdown', (e) => { e.preventDefault(); picked?.(i); }); }); const bar = card.querySelector<HTMLElement>('.left')!; bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = `ns-left ${o.secs}s linear both`;
   }
-  addEventListener('keydown', (e) => { const i = ['Digit1', 'Digit2', 'Numpad1', 'Numpad2'].indexOf(e.code); if (i < 0 || e.repeat || !picked || !visible || last?.mode !== 'drive') return; picked(i % 2); });
+  addEventListener('keydown', (e) => { const i = ['Digit1', 'Digit2', 'Numpad1', 'Numpad2'].indexOf(e.code); if (i < 0 || e.repeat || !picked || !visible || (last?.mode !== 'drive' && last?.mode !== 'walk')) return; picked(i % 2); });
 
   // ---- subtitles, toasts, pops
   const lines: { el: HTMLElement; left: number }[] = [];

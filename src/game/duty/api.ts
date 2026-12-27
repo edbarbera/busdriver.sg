@@ -24,12 +24,18 @@ export interface DutyTotals {
   /** Mean comfort is comfort / comfortT, 0..1. */ comfort: number; comfortT: number;
   /** Reasons, with how often. */ complaints: Record<string, number>; /** By GameEvents['offence'] kind. */ offences: Record<string, number>;
   bumps: number; pax: number; metres: number; /** Dollars. */ pay: number; fines: number;
+  /** The work beside the driving, by what it is called on the sheet: [done, left undone]. */ work: Record<string, [number, number]>; /** What was found on the bus and what became of it, one line each. */ notes: string[]; /** Dollars on top of the hours for work done, inside pay. */ extra: number;
 }
-export const blankTotals = (): DutyTotals => ({ served: 0, passed: 0, missed: [], departures: 0, onTime: 0, comfort: 0, comfortT: 0, complaints: {}, offences: {}, bumps: 0, pax: 0, metres: 0, pay: 0, fines: 0 });
+export const blankTotals = (): DutyTotals => ({ served: 0, passed: 0, missed: [], departures: 0, onTime: 0, comfort: 0, comfortT: 0, complaints: {}, offences: {}, bumps: 0, pax: 0, metres: 0, pay: 0, fines: 0, work: {}, notes: [], extra: 0 });
 /** On time: no more than this early or late, in seconds. */
 export const TOLERANCE = { early: 60, late: 180 } as const;
 
 export interface DutyReport { route: RouteDef; plan: DutyPlan; /** Real times. */ signedOn: number; signedOff: number; totals: DutyTotals }
+
+/** A small job beside the driving: which key, a few words, and how long it stays open (of = 0: as long as this part of the day lasts). */
+export interface DutyJob { id: string; key: string; text: string; left: number; of: number }
+/** Keys that only mean something on duty. */
+export type DutyKey = 'pa' | 'call' | 'wiper' | 'aircon';
 
 /** What the screen shows of a duty. */
 export interface DutyHud {
@@ -38,6 +44,7 @@ export interface DutyHud {
   /** The next time that matters (departure, end of break), or null. */ due: number | null;
   trip: number /* from 1, 0 before the first */; trips: number;
   /** Waiting that may be skipped now, with what the button says. */ skip: string | null;
+  /** Small jobs open now, the most urgent first. */ jobs: readonly DutyJob[];
 }
 
 export interface Duty extends System {
@@ -55,6 +62,9 @@ export interface Duty extends System {
   /** What start() needs to go on from here later, plain JSON. Null when there is nothing to go on with. */ keep(): unknown;
   /** The one thing the use key does here, or null. */ readonly prompt: null | { key: string; text: string; act(): void };
   readonly hud: DutyHud | null;
+  /** The engine runs. Always true without a duty. */ readonly engine: boolean;
+  /** One of the keys of a duty was pressed in the driver's seat. */ key(k: DutyKey): void;
+  /** Takes the pedals while the engine is off or the captain walks through the saloon. Before the bus reads them. */ pedals(i: { throttle: number; brake: number; handbrake: boolean }): void;
 }
 
 export interface Spot { x: number; z: number; /** Heading. */ h: number }

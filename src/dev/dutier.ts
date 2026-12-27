@@ -56,6 +56,7 @@ function act() {
     if (D.hud && /Get.*in the bus|back in the bus/.test(D.hud.line) || o?.x === undefined) { if (n && /Drive the bus/.test(n.text)) { input.moveX = input.moveY = 0; tap(); } else walkTo(door(), 0.4); return; }
     walkTo(o as P2, D.stage === 'check' ? 0.3 : 1); return;
   }
+  if (D.prompt && D.stage !== 'trip') { halt(); if (D.prompt.key === 'W') input.throttle = 1; else tap(); return; } // the cab, and the walk through the saloon
   if (D.stage === 'signoff' || D.stage === 'break') { halt(); if (g.foot.near && /Get off/.test(g.foot.near.text)) tap(); return; }
   if (D.stage === 'layover') { halt(); if (D.hud?.skip && since > 2) D.skip(); else if (o?.x !== undefined) steer(o as P2, 3); return; }
   if (D.stage === 'trip') { if (g.shift.route && drove !== 'trip') { drove = 'trip'; robot.take(createTrack(g.world, g.shift.route), g.shift.next - 1); }
