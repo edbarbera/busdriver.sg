@@ -9,6 +9,7 @@ type Phase = 'fair' | 'build' | 'pour' | 'ease' | 'after';
 /** When a shift of this service begins. */
 export const START: Record<string, number> = { '106': 8 + 20 / 60, '67': 18 + 40 / 60, '133': 20.5, '170': 17 + 50 / 60, '147': 10.6, '36': 13.4, '16': 7.3, '100': 11.8 };
 export const PACE = 1 / 120; // game hours per real second
+/** In a duty an hour is an hour, so the weather takes its time as well: this much longer between two rains, and until one is over. */ const DRY = 4, WET = 2.5;
 
 export interface Clock { update(dt: number, first: boolean): void; readonly phase: Phase; readonly storming: boolean; /** Jump to a phase, for tests. */ go(p: Phase, seconds?: number): void }
 export function createClock(g: Game): Clock {
@@ -18,9 +19,11 @@ export function createClock(g: Game): Clock {
   const between = (a: number, b: number) => a + R() * (b - a);
   /** Seconds of peace before the next rain; afternoons are the likeliest. */
   const peace = (h: number) => between(420, 1000) * (h > 12.5 && h < 17.5 ? 0.45 : h > 18 || h < 6 ? 1.4 : 1.15);
-  function enter(p: Phase) { phase = p; if (p === 'fair') left = peace(g.env.hour); else if (p === 'build') left = big ? between(55, 85) : between(35, 60); else if (p === 'pour') { left = big ? between(240, 360) : between(80, 140); stormT = 0; } else if (p === 'ease') left = big ? between(40, 65) : 0; else left = between(50, 90); }
+  let duty = false;
+  function enter(p: Phase) { phase = p; if (p === 'fair') left = peace(g.env.hour); else if (p === 'build') left = big ? between(55, 85) : between(35, 60); else if (p === 'pour') { left = big ? between(240, 360) : between(80, 140); stormT = 0; } else if (p === 'ease') left = big ? between(40, 65) : 0; else left = between(50, 90); if (g.duty.on) left *= p === 'fair' ? DRY : WET; }
 
   g.events.on('shift:start', ({ route }) => {
+    if (g.duty.on) return; // its clock and its weather run on from one trip to the next
     const h = START[route.id]; if (h !== undefined && !fixedHour) { if (held) { g.sky.setHour(h); target = -1; } else target = h; } // behind the black screen the clock may jump; in view it runs there quickly
     if (fixedSky) return; const first = !g.save.routes[route.id]?.plays && !Object.values(g.save.routes).some((r) => r.plays > 0), t = h ?? g.env.hour; if (held || first) { phase = 'fair'; set('clear'); if (held) { g.sky.setWeather('clear', true); g.env.wet = 0; } }
     if (first) { left = 1e9; return; } if (phase !== 'fair') return; const wet = t > 11.5 && t < 17.7 ? 0.7 : t < 9 ? 0.22 : 0.35; big = R() < 0.75; left = R() < wet ? between(60, 230) : between(700, 1100); // rain somewhere in this shift, or none
@@ -28,7 +31,9 @@ export function createClock(g: Game): Clock {
   const self: Clock = {
     get phase() { return phase; }, get storming() { return phase === 'pour' && big; }, go(p, s) { big = true; enter(p); if (s !== undefined) left = s; },
     update(dt, first) {
-      held = g.bus.hold; const e = g.env; if (target >= 0) { const d = wrap(((target - e.hour) / 12) * Math.PI) * (12 / Math.PI), st = Math.max(0.25, Math.abs(d)) * 1.2 * dt; if (Math.abs(d) <= st) { g.sky.setHour(target); target = -1; } else g.sky.setHour((e.hour + Math.sign(d) * st + 24) % 24); }
+      held = g.bus.hold; const e = g.env; if (g.duty.on !== duty) { duty = g.duty.on; if (duty) { target = -1; if (!fixedSky) enter('fair'); } else if (phase === 'fair') left = Math.min(left, 1000); }
+      if (duty) g.sky.setHour((g.duty.clock / 3600) % 24); // 1:1, and duty.ts owns it
+      else if (target >= 0) { const d = wrap(((target - e.hour) / 12) * Math.PI) * (12 / Math.PI), st = Math.max(0.25, Math.abs(d)) * 1.2 * dt; if (Math.abs(d) <= st) { g.sky.setHour(target); target = -1; } else g.sky.setHour((e.hour + Math.sign(d) * st + 24) % 24); }
       else g.sky.setHour((e.hour + dt * PACE) % 24);
       if (!fixedSky) {
         if ((left -= dt) <= 0) enter(phase === 'fair' ? ((big = R() < (e.hour > 11 && e.hour < 18.5 ? 0.8 : 0.45)), 'build') : phase === 'build' ? 'pour' : phase === 'pour' ? (big ? 'ease' : 'after') : phase === 'ease' ? 'after' : 'fair');

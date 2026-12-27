@@ -10,7 +10,7 @@ import { createHappen } from './happen';
 import { createTraffic } from './traffic';
 import { createFinds } from './finds';
 import { createJobs } from './jobs';
-import * as stub from './stubs';
+import { createDuty } from './duty';
 export function create(g: Game): Partial<Game> {
-  void g; return { traffic: createTraffic(g), peds: createPeds(g), pax: createPax(g), shift: createShift(g), law: createLaw(g), foot: createFoot(g), finds: createFinds(g), coach: createCoach(g), happen: createHappen(g), jobs: createJobs(g), duty: stub.duty() };
+  void g; return { traffic: createTraffic(g), peds: createPeds(g), pax: createPax(g), shift: createShift(g), law: createLaw(g), foot: createFoot(g), finds: createFinds(g), coach: createCoach(g), happen: createHappen(g), jobs: createJobs(g), duty: createDuty(g) };
 }

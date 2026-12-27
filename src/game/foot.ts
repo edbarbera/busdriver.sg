@@ -13,7 +13,7 @@ import { createWalk } from './foot/walk';
 
 export { perk, onDrink, onPat, onErrand } from './foot/perks';
 /** On foot things beyond the lead's interface: people to help (for the maps), and handles for tests. */
-export interface FootMore extends Foot { blips: Errands['blips']; town: Town; errands: Errands; readonly state: State; readonly stuck: number; readonly why: string }
+export interface FootMore extends Foot { /** The captain stands here now, the bus stays where it is: a duty begins at a desk. */ stand(x: number, z: number, h: number): void; blips: Errands['blips']; town: Town; errands: Errands; readonly state: State; readonly stuck: number; readonly why: string }
 type State = 'bus' | 'opening' | 'out' | 'walk' | 'boarding' | 'sit' | 'pat';
 
 const CALLS = ['Your bus sleeping in the middle of the road!', 'Captain! Kopi break, park properly first!', 'Eh, this one road, not your porch!', 'Whose bus is this? Hello?'];
@@ -65,18 +65,18 @@ export function createFoot(g: Game): FootMore {
   // ---------------------------------------------------------------- sitting, patting
   function sitDown(s: Seat) { if (state !== 'walk') return; seat = s; state = 'sit'; sat = 0; t = 0; moveWas = 1; }
   function patCat(x: number, z: number) { if (state !== 'walk') return; state = 'pat'; t = 0; outX = x; outZ = z; g.audio?.at('ui_tick', x, me.y, z); if (!recorded(g, 'cat_lady', 'auntie', { x, y: me.y, z }, /Ginger|fish/)) speak(g, 'auntie', 'This one Ah Ginger. The boss here.', me); }
-  const stand = () => { if (!seat) return; t = 0; state = 'walk'; walk.put(seat.ox, seat.oz, me.y, me.heading); seat = null; };
-  const STAND: Use = { x: 0, y: 0, z: 0, r: 9, text: 'Stand up', act: () => { if (sat > 0.8) stand(); } };
+  const rise = () => { if (!seat) return; t = 0; state = 'walk'; walk.put(seat.ox, seat.oz, me.y, me.heading); seat = null; };
+  const STAND: Use = { x: 0, y: 0, z: 0, r: 9, text: 'Stand up', act: () => { if (sat > 0.8) rise(); } };
   function sitting(dt: number) {
     const s = seat!; if (sat === 0) { if (walk.glide(dt, s.x, s.z, s.y, s.h, 1.5) || (t += dt) > 1.6) { me.x = s.x; me.z = s.z; me.heading = s.h; sat = 0.01; me.speed = 0; } return; }
-    me.y = s.y; me.speed = 0; const was = sat; sat += dt; g.sky.setHour((g.env.hour + dt * 0.125) % 24); const m = Math.hypot(g.input.moveX, g.input.moveY); if (m < 0.3) moveWas = 0; if (sat > 0.9 && m > 0.6 && !moveWas) { stand(); return; }
+    me.y = s.y; me.speed = 0; const was = sat; sat += dt; g.sky.setHour((g.env.hour + dt * 0.125) % 24); const m = Math.hypot(g.input.moveX, g.input.moveY); if (m < 0.3) moveWas = 0; if (sat > 0.9 && m > 0.6 && !moveWas) { rise(); return; }
     const at = (n: number) => was < n && sat >= n; if (at(4) && foundIn !== s.key && g.random() < 0.4) { foundIn = s.key; g.money(0.5, 'Under the seat'); g.hud.toast('Fifty cents', 'Somebody dropped it here', 'good'); }
     if (at(7) || at(31)) recorded(g, 'uncle_philosophy', 'uncle', { x: me.x + 1.5, y: me.y, z: me.z + 1 }); if (at(20) && g.shift.route) g.say('boss_kopi', 'boss');
   }
 
   // ---------------------------------------------------------------- what is near
   function choose() {
-    uses.length = 0; bus.toWorld(bus.spec.width / 2 + 0.7, 0, bus.model.doorOut.front.z, v); DOOR.x = v.x; DOOR.z = v.z; DOOR.y = bus.y; DOOR.act = enter; DOOR.text = errands.active === 'order' ? 'Run away in the bus' : 'Drive the bus'; DOOR.r = errands.active === 'order' ? 1.1 : 2.6; if (Math.abs(bus.y - me.y) < 2 && !(errands.active === 'order' && g.time - usedAt < 1.6 /* two quick presses are for the sponge */)) uses.push(DOOR); town.uses(uses); errands.uses(uses);
+    uses.length = 0; bus.toWorld(bus.spec.width / 2 + 0.7, 0, bus.model.doorOut.front.z, v); DOOR.x = v.x; DOOR.z = v.z; DOOR.y = bus.y; DOOR.act = enter; DOOR.text = errands.active === 'order' ? 'Run away in the bus' : 'Drive the bus'; DOOR.r = errands.active === 'order' ? 1.1 : 2.6; if (Math.abs(bus.y - me.y) < 2 && !(errands.active === 'order' && g.time - usedAt < 1.6 /* two quick presses are for the sponge */)) uses.push(DOOR); if (!g.duty.on /* no favours, stalls and cats at work */) { town.uses(uses); errands.uses(uses); }
     let b: Use | null = null, bd = 1e9; for (const u of uses) { const d = Math.hypot(u.x - me.x, u.z - me.z), keep = u === best ? 0.4 : 0; if (d > u.r + keep || Math.abs(u.y - me.y) > 2.2) continue; const w = d - Math.min(keep, 0.12) - (u.first ?? 0); if (w < bd) { bd = w; b = u; } }
     // round the back of a parked bus the door is far: any side of the bus will do
     if (!b && errands.active !== 'order') { bus.toLocal(me.x, me.z, loc); const S = bus.spec, hw = S.width / 2, zf = S.wheelbase / 2 + S.frontOverhang; if (Math.abs(bus.y - me.y) < 2 && loc.x > 0 && loc.x < hw + 1.2 && loc.z < zf && loc.z > 0) b = DOOR; }
@@ -133,7 +133,7 @@ export function createFoot(g: Game): FootMore {
   }
 
   const api: FootMore = {
-    near: null, exit, enter, serve, blips: errands.blips, town, errands, get state() { return state; }, get stuck() { return walk.stuck; }, get why() { return walk.why; },
+    near: null, exit, enter, serve, stand(x, z, h) { if (g.view !== 'walk') back = g.view; state = 'walk'; seat = null; hazard = false; walk.put(x, z, g.world.groundY(x, z) + 0.1, h); g.view = 'walk'; avatar(); setMode('walk'); }, blips: errands.blips, town, errands, get state() { return state; }, get stuck() { return walk.stuck; }, get why() { return walk.why; },
     update(dt) {
       if (g.view !== 'walk' && state !== 'bus' && state !== 'opening') leftBehind();
       if (g.view === 'walk') onFoot(dt); else driving(dt); if (hazard) { hazards(); if (g.view === 'walk') parked(dt); }

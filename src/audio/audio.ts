@@ -74,13 +74,14 @@ export function createAudio(events: EventBus): Audio {
     if (e.what === 'kerb') hit('kerb'); else if (e.what === 'prop') { hit(v > 5 || Math.random() < 0.5 ? 'prop' : 'cone'); if (v > 9) hit('crash_small', 0.6); } else if (e.what === 'person') hit('person'); else if (e.what === 'tree') { hit('tree'); if (v > 5) hit(crashFor(v), 0.8); } else { hit(crashFor(e.what === 'building' ? v * 1.2 : v)); if (v > 9) hit('glass'); if (v > 3) hit('kerb', 0.6); }
   });
   E('bus:indicator', (e) => { if (e.side && !blink) { blinkAt = now(); tock = false; } blink = e.side; if (blink) tick(); });
-  E('stop:arrive', (e) => play(e.grade === 'zai' ? 'zai' : e.grade)); E('stop:missed', () => play('missed'));
+  let duty = false; E('duty:stage', () => { duty = true; }); E('duty:end', () => { duty = false; }); E('mode', (e) => { if (e.mode === 'title') duty = false; });
+  E('stop:arrive', (e) => { if (!duty) play(e.grade === 'zai' ? 'zai' : e.grade); }); /* a good stop is work, not a prize */ E('stop:missed', () => play('missed'));
   E('pax:tap', (e) => bus(!e.ok ? 'tap_error' : e.kind === 'adult' ? 'tap_adult' : 'tap_double')); E('pax:bell', () => bus('bell'));
   E('money', (e) => { if (e.delta > 0) play('coins'); }); E('score', (e) => { if (e.points > 0) play('points', 1, PENTA[Math.min(5, Math.floor(e.points / 60))]); });
   E('complaint', (e) => { if (e.delta > 0 && now() - fined > 0.6) play('complaint', clamp(0.6 + e.delta * 0.4, 0.6, 1)); }); E('offence', () => { fined = now(); play('summons'); });
   E('collect', (e) => { if (e.have >= e.of) play('collect_set'); else play('collect', 1, PENTA[Math.max(0, e.have - 1) % PENTA.length]); });
   E('hint', () => play('hint')); E('objective', (e) => { if (e.text && !('quiet' in e && e.quiet)) play('objective'); });
-  E('shift:start', () => play('shift_start')); E('shift:end', (e) => { play('shift_end'); for (let i = 0; i < e.result.stars; i++) play('star', 0.8 + 0.1 * i, PENTA[i % PENTA.length], 1.3 + i * 0.42); });
+  E('shift:start', () => play('shift_start')); E('shift:end', (e) => { play('shift_end'); for (let i = 0; i < (duty ? 0 : e.result.stars); i++) play('star', 0.8 + 0.1 * i, PENTA[i % PENTA.length], 1.3 + i * 0.42); });
   E('thunder', (e) => { const d = Math.max(0, e.dist), near = d < 900; if (open) mix.shot(near ? 'thunder_near' : 'thunder_far', clamp(1.15 - d / 6500, 0.15, 1) * (inside ? 0.6 : 1), 0.92 + 0.14 * Math.random(), Math.random() * 0.8 - 0.4, now() + Math.min(7, d / 340)); }); // light first, then sound
   E('foot:step', (e) => bus(`step_${e.surface}` as SfxName, e.run ? 1.35 : 0.85, (e.run ? 1.05 : 0.97) + 0.08 * Math.random()));
   E('ui:click', () => play('ui_click')); E('ui:open', () => play('ui_open')); E('ui:close', () => play('ui_close'));

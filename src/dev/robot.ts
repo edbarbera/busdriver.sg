@@ -12,6 +12,7 @@ export function createRobot(g: Game, step: (dt: number) => void, begin: (r: unkn
     on: false, track: null, topSpeed: 46, report: fresh('', 0),
     async start(id) { const route = g.world.routes.find((x) => x.id === id)!; r.track = createTrack(g.world, route); await begin(route, false); along = r.track.project(g.bus.x, g.bus.z).along; wait = still = rev = t = 0; served = -1; r.report = fresh(id, r.track.length); r.on = true; },
     stop() { r.on = false; },
+    take(T, done = -1) { const S = T.route.stopS; r.track = T; along = T.project(g.bus.x, g.bus.z, S.length ? Math.max(0, done < 0 ? S[0] - 30 : g.shift.along) : done < 0 ? undefined : done).along; wait = still = rev = t = idle = 0; served = S.length ? done : -1; r.report = fresh(T.route.id, T.length); r.on = true; },
     drive(dt) {
       const T = r.track; if (!r.on || !T) return; const b = g.bus, i = g.input as { steer: number; throttle: number; brake: number; handbrake: boolean }, R = r.report; t += dt; R.time = Math.round(t); const pr = T.project(b.x, b.z, along); along = pr.along; R.along = Math.round(along); if (Math.abs(pr.off) > R.offMax) { R.offMax = +Math.abs(pr.off).toFixed(1); R.offAt = Math.round(along); }
       const S = T.route.stopS, next = served + 1, v = b.speed, look = 6.5 + Math.max(0, v) * 0.55, L = b.spec.wheelbase; blocked = '';
@@ -37,3 +38,5 @@ export function createRobot(g: Game, step: (dt: number) => void, begin: (r: unkn
   g.events.on('bus:bump', (e) => { if (r.on && r.report.bumps.length < 80) r.report.bumps.push({ what: e.what, speed: +e.speed.toFixed(1), x: Math.round(e.x), z: Math.round(e.z), along: Math.round(along) }); }); g.events.on('offence', (e) => { if (r.on && e.kind === 'redlight') r.report.reds++; });
   return r;
 }
+/** For src/dev/dutier.ts: take over the shift that runs, or a road without stops, from where the bus is. Without stops the number is how far along the road to look for it. */
+export interface Robot { take(track: Track, served?: number): void }

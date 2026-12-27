@@ -10,5 +10,5 @@ export const foot = (): Foot => ({ exit() {}, enter() {}, serve: () => false, ne
 export const finds = (): Finds => ({ sets: [], blips: [], roll: null, update() {} });
 export const coach = (): Coach => ({ tutorial: false, hint() {}, update() {} });
 export const happen = (): Happen => ({ force() {}, current: null, update() {} });
-export const duty = (): Duty => ({ on: false, stage: null, plan: null, trip: 0, clock: 0, totals: blankTotals(), async start() {}, stop() {}, skip() {}, keep: () => null, prompt: null, hud: null, update() {} });
+export const duty = (): Duty => ({ on: false, stage: null, plan: null, trip: 0, clock: 0, totals: blankTotals(), async start() {}, stop() {}, signOff() {}, plans: () => [], skip() {}, keep: () => null, prompt: null, hud: null, update() {} });
 export type { Game };
