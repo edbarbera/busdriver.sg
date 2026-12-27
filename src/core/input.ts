@@ -16,6 +16,8 @@ export interface Input {
   moveX: number; moveY: number; run: boolean; lookX: number; lookY: number;
   pressed(a: Action): boolean; held(a: Action): boolean;
   /** A slow frame runs the game in several steps: presses count in the first one only, or one tap opens the doors and shuts them again. With a name: that press has been acted on, nobody else may. */ spent(a?: Action): void;
+  /** What a key is worth. A key is all or nothing, so the bus says at every step how much of the full wheel (at once, and when held for longer than a second) and of the brake (an ordinary stop) it means at this speed. 1 = everything. Sticks and the touch wheel have the full range anyway. */
+  feel: { steer: number; more: number; brake: number };
   device: Device; read(dt: number): void; setMode(m: Mode, cam: string): void; enabled: boolean;
   /** Last radio press: -1 = Q, 1 = R / next. */
   radioDir: -1 | 1;
@@ -38,11 +40,13 @@ const PADWALK: Record<number, Action> = { 0: 'jump', 2: 'use', 3: 'camera', 8: '
 const PADMENU: Record<number, Action | Nav> = { 0: 'ok', 1: 'back', 8: 'map', 9: 'pause', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
 const dead = (v: number, p = 1.5) => { const a = Math.abs(v); return a < 0.12 ? 0 : Math.sign(v) * Math.pow((a - 0.12) / 0.88, p); };
 const toward = (v: number, t: number, step: number) => (v < t ? Math.min(t, v + step) : Math.max(t, v - step));
+/** At once, then softly into the place, and really there in the end: r is the part that does not get slower. */
+const ease = (v: number, t: number, k: number, r: number, dt: number) => toward(damp(v, t, k, dt), t, r * dt);
 
 export function createInput(root: HTMLElement): Input {
   const down = new Set<string>(), hold = new Map<Action, number>(); // hold counts sources, so key + touch together still release right
   let queue = new Set<Action>(), fresh = new Set<Action>(), mode: Mode = 'title', grab: ((k: Action | Nav) => void) | null = null;
-  let mx = 0, my = 0, drag = false, locked = false, unlocking = false, invert = 1, padWas: boolean[] = [], navAt = 0, navWas = '';
+  let mx = 0, my = 0, drag = false, locked = false, unlocking = false, invert = 1, padWas: boolean[] = [], navAt = 0, navWas = '', turned = 0 /* the way the keys steer */, turnT = 0, foot = 0 /* the brake pedal under a key */, footT = 0, stopWas = 0;
   const playing = () => (mode === 'drive' || mode === 'walk') && !grab && me.enabled;
 
   const root0 = document.documentElement, ring = (on: boolean) => root0.toggleAttribute('data-nav', on); // focus ring only for people who steer the menus without a pointer
@@ -54,7 +58,7 @@ export function createInput(root: HTMLElement): Input {
   const unlock = () => { if (locked) { unlocking = true; document.exitPointerLock(); } };
 
   const me: Input = {
-    steer: 0, throttle: 0, brake: 0, handbrake: false, moveX: 0, moveY: 0, run: false, lookX: 0, lookY: 0,
+    steer: 0, throttle: 0, brake: 0, handbrake: false, moveX: 0, moveY: 0, run: false, lookX: 0, lookY: 0, feel: { steer: 1, more: 1, brake: 1 },
     device: matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0 ? 'touch' : 'keys', enabled: true, radioDir: 1,
     spent: (a) => { if (a) fresh.delete(a); else fresh.clear(); }, pressed: (a) => fresh.has(a), held: (a) => (hold.get(a) ?? 0) > 0,
     tap: press,
@@ -71,13 +75,15 @@ export function createInput(root: HTMLElement): Input {
       fresh = queue; queue = new Set();
       const on = playing(), k = (...c: string[]) => on && c.some((x) => down.has(x)) ? 1 : 0;
       const L = k('KeyA', 'ArrowLeft'), R = k('KeyD', 'ArrowRight'), U = k('KeyW', 'ArrowUp'), D = k('KeyS', 'ArrowDown'), drive = on && mode === 'drive', walk = on && mode === 'walk';
-      // keys: the wheel turns at a hand's pace, comes back faster, and the pedals are squeezed, not stamped
-      const want = R - L, opp = want !== 0 && Math.sign(want) !== Math.sign(me.steer) && me.steer !== 0;
+      // keys: the wheel answers at once and comes back even faster, so a tap is a small, exact correction; the pedals are squeezed, not stamped
+      const want = drive ? R - L : 0, F = me.feel; turnT = want === turned ? turnT + dt : 0; turned = want;
       if (pad.active && drive) me.steer = damp(me.steer, pad.lx, 14, dt); else if (me.device === 'touch' && drive) me.steer = damp(me.steer, touch.steer, 18, dt);
-      else me.steer = toward(me.steer, drive ? want : 0, dt * (want === 0 ? 4.2 : opp ? 6 : 2.3));
-      const go = Math.max(drive ? U : 0, 0), st = drive ? D : 0;
-      me.throttle = drive ? Math.max(toward(me.throttle, go, dt * (go ? 2.6 : 6)) * (pad.active || me.device === 'touch' ? 0 : 1), pad.rt, touch.go) : 0;
-      me.brake = drive ? Math.max(toward(me.brake, st, dt * (!st ? 7 : me.brake < 0.55 ? 3 : 0.9)) * (pad.active || me.device === 'touch' ? 0 : 1), pad.lt, touch.stop) : 0;
+      else { const to = F.steer + (F.more - F.steer) * clamp((turnT - 1) / 0.8, 0, 1), out = want !== 0 && want * me.steer >= 0; me.steer = ease(me.steer, want * to, out ? 3 : 12, out ? 1.6 * to : 0.3, dt); }
+      const go = drive ? U : 0, st = drive && (D || (touch.stop > 0 && touch.stop >= stopWas)); stopWas = touch.stop;
+      me.throttle = drive ? Math.max(toward(me.throttle, go, dt * (go ? 2 : 5)) * (pad.active || me.device === 'touch' ? 0 : 1), pad.rt, touch.go) : 0;
+      // the brake: bites softly, builds to an ordinary stop and stays there; whoever keeps standing on it gets more and more
+      footT = st ? footT + dt : 0; const quick = F.brake > 0.9 ? 3 : 1; foot = st ? (foot < F.brake ? Math.min(F.brake, foot + dt * quick * (foot < 0.14 ? 0.8 : 0.45)) : footT > 2.6 ? Math.min(1, foot + dt * (footT > 6 ? 0.25 : 0.06)) : foot) : toward(foot, 0, dt * 5);
+      me.brake = drive ? Math.max(foot, Math.pow(pad.lt, 1.4)) : 0;
       me.handbrake = drive && (down.has('Space') || pad.b);
       let x = walk ? R - L + pad.lx + touch.moveX : 0, y = walk ? U - D - pad.ly + touch.moveY : 0; const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }
       me.moveX = x; me.moveY = y; me.run = walk && (down.has('ShiftLeft') || down.has('ShiftRight') || touch.run || pad.run);

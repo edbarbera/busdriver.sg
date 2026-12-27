@@ -39,7 +39,7 @@ export function createFacts(g: Game): Facts & { tick(dt: number): void; begin(fi
       const v = Math.abs(b.speed), inp = g.input; f.v = v; f.moved = b.odo - odo0; f.still = v < 0.3 ? f.still + dt : 0; f.reverse = b.speed < -0.5 ? f.reverse + dt : 0; if (v > 1.5 && Math.abs(inp.steer) > 0.12) f.steered += dt;
       if (Math.abs(b.acc) > 4.2 || Math.abs(b.lat) > 2.2 || (Math.abs(b.yaw) > 0.14 && v > 2.5) || Math.abs(b.slide) > 0.8) f.safe = 0;
       // pushing against something: the bus stays within a few metres of where the pushing began
-      const push = b.doorF < 0.05 && !b.hold && (inp.throttle > 0.4 || inp.brake > 0.4); if (Math.hypot(b.x - ax, b.z - az) > 5) { ax = b.x; az = b.z; f.jam = 0; } else if (push) f.jam += dt; else if (v < 0.1 && inp.throttle < 0.05) f.jam = Math.max(0, f.jam - dt * 0.4);
+      const push = b.doorF < 0.05 && !b.hold && (inp.throttle > 0.4 || inp.brake > 0.2 /* a key gives no more */); if (Math.hypot(b.x - ax, b.z - az) > 5) { ax = b.x; az = b.z; f.jam = 0; } else if (push) f.jam += dt; else if (v < 0.1 && inp.throttle < 0.05) f.jam = Math.max(0, f.jam - dt * 0.4);
       if (r && r.stops.length) {
         if (g.shift.next !== nextWas) { f.passed += Math.max(0, g.shift.next - nextWas); nextWas = g.shift.next; f.left = 0; f.open = 0; f.served = false; } else f.left += dt;
         const s = (f.stop = w.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]]), dx = b.x - s.bx, dz = b.z - s.bz, sn = Math.sin(s.heading), cs = Math.cos(s.heading), a = b.heading - s.heading, ang = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
