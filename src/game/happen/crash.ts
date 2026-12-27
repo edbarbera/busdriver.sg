@@ -44,7 +44,7 @@ export function createCrash(g: Game, fx: Fx, sound: Sounds): { update(dt: number
     if (g.mode !== 'drive' || e.what === 'person' || e.what === 'kerb') return; const v = Math.abs(e.speed), y = g.bus.y, k = Math.min(1, v / 9);
     if (e.what === 'tree') {
       for (const c of LEAF) for (let i = 0; i < 5; i++) fx.bits(e.x + (g.random() - 0.5) * 5, y + 4.5 + g.random() * 2.5, e.z + (g.random() - 0.5) * 5, Math.round(3 + 5 * k), c, 0.9, 0.17); fx.bits(e.x, y + 1.2, e.z, Math.round(6 + 14 * k), 0x7a5a3a, 2.6, 0.09);
-      if (v > 3 && !fruit && g.random() < 0.6) { fruit = true; const w = FRUIT[Math.floor(g.random() * FRUIT.length)]; setTimeout(() => { sound.at('drum', g.bus.x, y + 3, g.bus.z, 0.9, 1.3); g.shake(0.15); g.hud.toast(`${w} landed on the roof`, 'Finders keepers', 'good'); g.points(15, 'Free lunch', { x: g.bus.x, y: y + 3.6, z: g.bus.z }); }, 900); }
+      if (v > 3 && !fruit && !g.duty.on && g.random() < 0.6) { fruit = true; const w = FRUIT[Math.floor(g.random() * FRUIT.length)]; setTimeout(() => { sound.at('drum', g.bus.x, y + 3, g.bus.z, 0.9, 1.3); g.shake(0.15); g.hud.toast(`${w} landed on the roof`, 'Finders keepers', 'good'); g.points(15, 'Free lunch', { x: g.bus.x, y: y + 3.6, z: g.bus.z }); }, 900); }
     } else if (e.what === 'prop') fx.bits(e.x, y + 0.8, e.z, Math.round(5 + 10 * k), 0xb9bfc2, 2.4 + 2 * k, 0.08);
     else {
       fx.bits(e.x, y + 1, e.z, Math.round(8 + 26 * k), e.what === 'car' ? 0xdfeaf0 : 0xc9c2b4, 2.2 + 3 * k, 0.07); if (e.what !== 'car') for (let i = 0; i < 5; i++) fx.steam(e.x + (g.random() - 0.5), y + 0.6 + g.random(), e.z + (g.random() - 0.5), 0.7, 0.3 * k + 0.1, 1.6);

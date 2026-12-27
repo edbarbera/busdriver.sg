@@ -1,11 +1,15 @@
 // A shift: one route from the first stop to the last. Timetable, how well you park, comfort (the kopi cup), points, and the ticket at the end.
+// In a duty (g.duty.on) a shift is one trip: no points and no stars, an empty stop may be passed, and complaints do not end it.
 import type { BusStop, RouteDef, ShiftResult } from '../core/types';
 import { clamp } from '../core/shared';
 import { stopName } from '../ui/dom';
 import { perk } from './foot/perks';
 import type { PropRef } from '../world/props';
 import type { Car, Game, Objective, Shift } from './api';
+import { TOLERANCE } from './duty/api';
 import { SUMMONS } from './law';
+import type { PaxPlus, Rider } from './pax';
+import { outAt } from './pax/crowds';
 import { createTrack, type Track } from './track';
 import { blankTally, shiftNotes } from './shift/notes';
 
@@ -24,7 +28,7 @@ function timetable(t: Track): Float32Array {
   return p;
 }
 
-interface Kept { next: number; first: number; done: Shift['done']; score: number; combo: number; comfort: number; along: number; tally: ReturnType<typeof blankTally>; n: number[] }
+interface Kept { next: number; first: number; done: Shift['done']; score: number; combo: number; comfort: number; along: number; tally: ReturnType<typeof blankTally>; n: number[]; /** duty */ riders?: Rider[] }
 
 export function createShift(g: Game): Shift {
   let track: Track | null = null, plan: Float32Array = new Float32Array(1), phase: 'off' | 'drive' | 'serve' | 'end' = 'off', first = 0, clock = 0, real = 0, moving = false, origin = 0;
@@ -32,6 +36,11 @@ export function createShift(g: Game): Shift {
   let slosh = 0, smooth = 0, sum = 0, sumT = 0, chain = 0, chainT = 0, closeT = 0, touchT = 0, shaves = 0, fares = 0, onTime = 0, pace = 0 /* speed when the braking began */, lateSaid = 0, ripple = { brake: 0, turn: 0 };
   let tally = blankTally(), before: Kept | null = null; const close = new Map<Car, number>(), loc = { x: 0, z: 0 }, q = { x: 0, y: 0, z: 0, heading: 0 }, rel = { along: 0, across: 0, angle: 0 }, ahead = { x: 0, z: 0, dist: 0 };
 
+  // Every score pop-up in the game goes through here, so this one line keeps all of them out of a duty
+  const points = g.points; g.points = (n, why, at) => { if (!g.duty.on) points(n, why, at); };
+  const early = () => (g.duty.on ? TOLERANCE.early : EARLY), tardy = () => (g.duty.on ? TOLERANCE.late : LATE);
+  /** A reason to stop at the i-th stop: always, but in a duty only when somebody waits or the bell has rung. */
+  const wanted = (i: number) => !g.duty.on || ((g.pax as Partial<PaxPlus>).wants?.(i) ?? true);
   const stopAt = (i: number): BusStop => g.world.stops[self.route!.stops[i]], count = () => self.route!.stops.length, here = () => stopName(stopAt(Math.min(self.next, count() - 1)).name);
   const planAt = (s: number) => { const k = clamp(s / STEP, 0, plan.length - 1.001), i = Math.floor(k); return plan[i] + (plan[i + 1] - plan[i]) * (k - i); };
   /** Where the bus is against the box: + = too far forward, + = too far from the kerb, + = nose turned to the kerb. */
@@ -57,7 +66,7 @@ export function createShift(g: Game): Shift {
     const hard = 0.026 * Math.max(0, brake - 3.2) * clamp((pace - 12.8) / 3, 0, 1.3) + 0.09 * Math.max(0, brake - 7.4), turn = 0.05 * Math.max(0, lat - 2.5) * clamp((v - 4) / 6, 0, 1.4), go = 0.03 * Math.max(0, b.acc - 4), n = hard + turn + go;
     if (n > 0) { spill(n * dt); ripple.brake += hard * dt; ripple.turn += turn * dt; } else { if (ripple.brake > tally.brakeBy) { tally.brakeBy = ripple.brake; tally.brakeAt = here(); } if (ripple.turn > tally.turnBy) { tally.turnBy = ripple.turn; tally.turnAt = here(); } ripple.brake *= 1 - dt * 2; ripple.turn *= 1 - dt * 2; }
     if (slosh > 0.035 || (slosh > 0.004 && n === 0)) { self.comfort = Math.max(0, self.comfort - slosh); slosh = 0; }
-    const top = 1 - 0.15 * clamp((self.late - LATE) / 240, 0, 1); // nobody is at ease on a late bus, but it costs little
+    const top = 1 - 0.15 * clamp((self.late - tardy()) / 240, 0, 1); // nobody is at ease on a late bus, but it costs little
     if (n === 0) { if (self.comfort < top) self.comfort = Math.min(top, self.comfort + dt * (v > 2 ? 0.0027 : 0.0015)); else self.comfort = Math.max(top, self.comfort - dt * 0.002); }
     if (v > 2) { sum += self.comfort * dt; sumT += dt; }
     if (v > 4 && n === 0) { smooth += dt; if (smooth > 30) { smooth = 0; g.points(20, 'Smooth driving'); } }
@@ -98,33 +107,35 @@ export function createShift(g: Game): Shift {
   }
 
   function miss(i: number, say: boolean) { const s = stopAt(i); self.done[i] = 'missed'; self.combo = 0; tally.missed.push(stopName(s.name)); g.events.emit('stop:missed', { stop: s }); if (say) g.say('boss_missed_stop', 'boss'); }
+  /** Driven past, rightly or not. */
+  function leaveOut(i: number, say: boolean) { if (wanted(i)) { miss(i, say); return; } tally.passed = (tally.passed ?? 0) + 1; g.events.emit('stop:passed', { stop: stopAt(i) }); }
   function goOn(i: number) { self.next = Math.min(i, count() - 1); phase = 'drive'; near = -1; if (i < count()) { toStop(i); marker(true); } else finish(2.2); }
 
-  const kept = (): Kept => ({ next: self.next, first, done: [...self.done], score: self.score, combo: self.combo, comfort: self.comfort, along: self.along, tally: structuredClone(tally), n: [origin, clock, real, sum, sumT, shaves, fares, onTime, lateSaid] });
+  const kept = (): Kept => ({ next: self.next, first, done: [...self.done], score: self.score, combo: self.combo, comfort: self.comfort, along: self.along, tally: structuredClone(tally), n: [origin, clock, real, sum, sumT, shaves, fares, onTime, lateSaid], ...(g.duty.on ? { riders: (g.pax as Partial<PaxPlus>).riders?.() } : {}) });
   function openAt(i: number) {
     before = kept(); // whoever leaves in the middle of a stop does that stop again
-    const b = g.bus, s = stopAt(i), k = grade(s), r = measure(s), last = i === count() - 1; while (self.next < i) { miss(self.next, self.next === i - 1); self.next++; }
+    const b = g.bus, s = stopAt(i), k = grade(s), r = measure(s), last = i === count() - 1; while (self.next < i) { leaveOut(self.next, self.next === i - 1); self.next++; }
     self.next = i; phase = 'serve'; openT = doneT = runT = partT = boarded = 0; shut = false; sx = b.x; sz = b.z; self.done[i] = k; tally.stops++; tally.late = self.late; if (k === 'zai') tally.zai++; if (k === 'steady') tally.steady++;
-    g.events.emit('stop:arrive', { stop: s, grade: k, offset: Math.hypot(r.along, r.across), why: k === 'zai' ? '' : fault(s) }); self.combo = k === 'zai' || k === 'steady' ? self.combo + 1 : 0;
+    g.events.emit('stop:arrive', { stop: s, grade: k, offset: Math.hypot(r.along, r.across), why: k === 'zai' ? '' : fault(s) }); self.combo = !g.duty.on && (k === 'zai' || k === 'steady') ? self.combo + 1 : 0;
     const m = bonus(self.combo), at = { x: s.x, y: s.y + 2.6, z: s.z }; g.points(Math.round(POINTS[k] * m), m > 1 ? `${WORD[k]} x${m}` : WORD[k], at);
-    marker(false); objective({ text: last ? 'Last stop. Let everybody off' : 'Let everybody get on and off' }); g.pax.exchange(s, last);
+    marker(false); objective({ text: last ? 'Last stop. Let everybody off' : g.duty.on && i >= outAt(self.route!) ? 'End of the trip. Everybody gets off here' : 'Let everybody get on and off' }); g.pax.exchange(s, last);
   }
 
   function serve(dt: number) {
     const b = g.bus, i = self.next, last = i === count() - 1, s = stopAt(i), closed = b.doorF < 0.05 && b.doorR < 0.05; openT += dt; if (g.pax.progress !== part) { part = g.pax.progress; partT = 0; } else if (!closed) partT += dt;
-    if (openT > 1 && openT - dt <= 1 && self.late <= LATE && self.late >= -EARLY) g.points(30, 'On time', { x: s.x, y: s.y + 2.6, z: s.z }); // a second later, or the two pop-ups cover each other
+    if (openT > 1 && openT - dt <= 1 && self.late <= tardy() && self.late >= -early()) g.points(30, 'On time', { x: s.x, y: s.y + 2.6, z: s.z }); // a second later, or the two pop-ups cover each other
     const all = g.pax.done || partT > 15; doneT = all && openT > 1.2 ? doneT + dt : 0; if (doneT > 0) thank(s); // somebody who cannot find the door must not hold up the bus for good
     if (last) { if (doneT > 0) { depart(s, false); finish(2.2); } return; }
     if (g.pax.runner > 0) runT += dt; else if (runT > 1.2 && !closed) { runT = 0; tally.waited = stopName(s.name); }
-    if (closed && !b.doorsWant && openT > 1.5) { shut = true; if (all) toStop(i + 1); else objective({ text: 'Not everybody is done', sub: 'Open the doors again, or just go' }); } else { shut = false; if (doneT > 0) { if (self.late < -EARLY) objective({ text: 'You are early. Hold here', sub: 'Wait until the timetable catches up' }); else objective({ text: 'Close the doors and go' }); } }
+    if (closed && !b.doorsWant && openT > 1.5) { shut = true; if (all) toStop(i + 1); else objective({ text: 'Not everybody is done', sub: 'Open the doors again, or just go' }); } else { shut = false; if (doneT > 0) { if (self.late < -early()) objective({ text: 'You are early. Hold here', sub: 'Wait until the timetable catches up' }); else objective({ text: 'Close the doors and go' }); } }
     if (closed && (Math.abs(b.speed) > 1 || Math.hypot(b.x - sx, b.z - sz) > 3)) depart(s, true);
   }
   const thank = (s: BusStop) => { if (boarded) g.points(3 * boarded, boarded > 1 ? `Picked up ${boarded}` : 'Picked up one', { x: s.x, y: s.y + 2.6, z: s.z }); boarded = 0; };
   function depart(s: BusStop, roll: boolean) {
     thank(s);
-    const early = roll && self.late < -EARLY, ok = !early && self.late <= LATE; if (ok) onTime++; if (early) { tally.leftEarly = stopName(s.name); g.points(-20, 'Left early'); }
+    const soon = roll && self.late < -early(), ok = !soon && self.late <= tardy(); if (ok) onTime++; if (soon) { tally.leftEarly = stopName(s.name); g.points(-20, 'Left early'); }
     if (roll && !g.pax.done && partT < 15) { tally.left = stopName(s.name); g.law.add(0.3, 'Left people behind'); } else if (roll && runT > 0.5) tally.left = stopName(s.name);
-    g.events.emit('stop:depart', { stop: s, early, late: self.late }); if (roll) goOn(self.next + 1);
+    g.events.emit('stop:depart', { stop: s, early: soon, late: self.late }); if (roll) goOn(self.next + 1);
   }
 
   function doorsAway() { // doors open and no stop of ours in reach: say what is wrong, once in a while
@@ -133,7 +144,13 @@ export function createShift(g: Game): Shift {
   }
 
   function finish(wait: number) { phase = 'end'; endT = wait; marker(false); objective(null); }
+  /** Duty: what was measured on this trip. No best score, no experience, no pay: duty.ts adds up the day and pays it. The one star says 'not sacked', 0 would end the day. */
+  function figures() {
+    const r = self.route!; g.save.stats.pax += tally.pax; g.persist();
+    self.result = { stars: 1, score: 0, money: 0, fines: tally.fines, onTime: tally.stops ? onTime / tally.stops : 1, comfort: sumT > 5 ? sum / sumT : self.comfort, zai: tally.zai, stops: tally.stops, pax: tally.pax, time: real, best: false, notes: [] }; g.events.emit('shift:end', { route: r, result: self.result });
+  }
   function result() {
+    if (g.duty.on) { figures(); return; }
     const r = self.route!, n = count() - first, sv = g.save, late = onTime / n, comfy = sumT > 5 ? sum / sumT : self.comfort, grief = tally.grief, sacked = tally.sacked;
     let par = n * 30 + (planAt(r.stopS[count() - 1]) - origin) / 30 * 20; for (let i = 1; i <= n; i++) par += 100 * bonus(i); // what a perfect captain gets without extras
     const share = clamp(self.score / par, 0, 1), rate = 0.42 * share + 0.2 * late + 0.38 * clamp((comfy - 0.35) / 0.55, 0, 1) - Math.min(0.5, grief * 0.12), stars = sacked ? 0 : rate >= 0.77 && !tally.missed.length && grief < 1.5 ? 3 : rate >= 0.42 ? 2 : 1;
@@ -147,18 +164,19 @@ export function createShift(g: Game): Shift {
     route: null, next: 0, done: [], late: 0, comfort: 1, score: 0, combo: 0, result: null, along: 0, off: 0,
     keep() {
       if (!moving || !self.route || phase === 'off' || phase === 'end') return null; if (phase === 'drive') return kept();
-      if (!(doneT > 0) || self.next >= count() - 1) return before; const k = kept(); k.next++; if (self.late <= LATE) k.n[7]++; return k; // everybody is on board: this stop is done
+      if (!(doneT > 0) || self.next >= count() - 1) return before; const k = kept(); k.next++; if (self.late <= tardy()) k.n[7]++; return k; // everybody is on board: this stop is done
     },
     get signal() { const l = phase === 'drive' ? track?.lights[light] : null; return l && l.s - self.along < 32 && self.off < 8 && Math.abs(g.bus.speed) < 4 ? g.world.signalState(l.node, l.heading) : null; },
     get lead() { const S = track?.route.stopS, left = S && phase === 'drive' && !lost && self.off < 25 ? S[self.next] - self.along : 0; if (left < 45) return null; track!.at(Math.min(S![self.next], self.along + 42 + Math.abs(g.bus.speed) * 1.6), q); ahead.x = q.x; ahead.z = q.z; ahead.dist = left; return ahead; },
     dock(n, why) { if (phase === 'off' || phase === 'end') { g.money(-n, why); return; } tally.fines += n; g.events.emit('money', { delta: -n, total: g.save.money, why: `${why}, from your pay` }); },
-    past() { if (phase !== 'drive' || !self.route) return 0; const r = measure(stopAt(self.next)); return r.along > 2.2 && r.along < 26 && Math.abs(r.across) < 6 && Math.abs(r.angle) < 0.8 ? r.along : 0; },
+    past() { if (phase !== 'drive' || !self.route || !wanted(self.next)) return 0; const r = measure(stopAt(self.next)); return r.along > 2.2 && r.along < 26 && Math.abs(r.across) < 6 && Math.abs(r.angle) < 0.8 ? r.along : 0; },
     start(route: RouteDef, from = 0, again?: unknown) {
       const k = again as Kept | undefined; if (k) from = k.next;
       self.stop(); track = createTrack(g.world, route); plan = timetable(track); first = clamp(from, 0, route.stops.length - 1); self.route = route; self.next = first; self.done = route.stops.map(() => ''); self.result = null; self.late = 0; self.comfort = 1; self.score = 0; self.combo = 0;
       const p = track.project(g.bus.x, g.bus.z, route.stopS[first] - 30); self.along = p.along; self.off = Math.abs(p.off); origin = planAt(Math.min(self.along, route.stopS[first])) - 4; tally = blankTally(); odo0 = g.bus.odo;
       clock = real = light = scanT = lostT = hintT = slosh = smooth = sum = sumT = chain = chainT = closeT = touchT = shaves = fares = onTime = pace = lateSaid = 0; ripple = { brake: 0, turn: 0 }; moving = lost = false; close.clear();
       if (k) { const at = track.project(g.bus.x, g.bus.z, k.along); self.along = at.along; self.off = Math.abs(at.off); first = k.first; self.done = [...k.done]; self.score = k.score; self.combo = k.combo; self.comfort = k.comfort; tally = structuredClone(k.tally); [origin, clock, real, sum, sumT, shaves, fares, onTime, lateSaid] = k.n; moving = true; }
+      if (g.duty.on) (g.pax as Partial<PaxPlus>).resume?.(k?.riders ?? []);
       g.bus.model.setBlind(route.service, stopName(route.to)); g.events.emit('shift:start', { route }); goOn(self.next);
     },
     stop() {
@@ -168,19 +186,21 @@ export function createShift(g: Game): Shift {
     update(dt) {
       if (phase === 'off' || !track) return;
       if (phase === 'end') { if (endT > 0 && (endT -= dt) <= 0) result(); return; }
-      if (g.law.level >= 4.99) { tally.sacked = true; finish(1.2); return; }
+      if (g.law.level >= 4.99 && !g.duty.on /* nobody takes the captain off a bus full of people: the police stop it, the control room writes it down, the day goes on */) { tally.sacked = true; finish(1.2); return; }
       const b = g.bus, v = Math.abs(b.speed); hintT -= dt; follow(dt); if (b.odo - odo0 > 1) moving = true;
       // The clock starts with the first metre. It stands still while people get on, at red lights, and while something is going on in the road: none of it is the captain's fault. Holding at a stop makes it run double, so nobody sits there for a minute.
       const jam = inJam(dt), held = phase === 'drive' && (jam || atRed() || v < 3 && !!g.happen.current || g.view === 'walk' && !!(g.foot as { errands?: { active: string | null } }).errands?.active);
-      if (moving) { real += dt; const wait = phase === 'serve' && (doneT < 4 || shut && v < 0.5 && doneT < 8), hold = phase === 'serve' && !shut && doneT > 0 && self.late < -EARLY; if (hold) clock += dt * 2; else if (!wait && !held) clock += dt; }
+      if (moving) { real += dt; const wait = phase === 'serve' && (doneT < 4 || shut && v < 0.5 && doneT < 8), hold = phase === 'serve' && !shut && doneT > 0 && self.late < -early(); if (hold) clock += dt * (g.duty.on ? 1 : 2); else if (!wait && !held) clock += dt; }
       const due = planAt(phase === 'serve' ? track.route.stopS[self.next] : self.along) - origin; if (g.coach.tutorial && tally.stops + tally.missed.length < 2) clock = due; self.late = clock - due; // no timetable while somebody learns to drive
-      if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > 90 && clock > lateSaid) { lateSaid = clock + 150; g.say('boss_late', 'boss'); }
-      comfort(dt); shave(dt); if (phase === 'serve') { serve(dt); return; }
+      if (v < 0.3 && phase === 'drive' && moving && !held) tally.idle += dt; if (self.late > (g.duty.on ? tardy() : 90) && clock > lateSaid) { lateSaid = clock + 150; g.say('boss_late', 'boss'); }
+      comfort(dt); if (!g.duty.on) shave(dt); if (phase === 'serve') { serve(dt); return; }
       const S = track.route.stopS, i = self.next, s = stopAt(i), left = S[i] - self.along, away = Math.hypot(s.bx - b.x, s.bz - b.z);
-      if (beam) { if (away < 32) beam.hide(); else beam.show(); } // from far a pillar of light; close up the box itself says enough
-      if (near !== i && left < 60 && away < 70) { near = i; if (!lost) objective({ text: 'Park inside the bus stop box', x: g.objective?.x, z: g.objective?.z }); g.events.emit('stop:near', { stop: s, dist: Math.max(0, left) }); } // the strip already has the name
+      const empty = !wanted(i), shown = empty && left < 140; // duty: the captain sees that nobody is there
+      if (beam) { if (away < 32 || shown) beam.hide(); else beam.show(); } // from far a pillar of light; close up the box itself says enough
+      if (near !== i && left < 60 && away < 70) { near = i; if (!lost && !g.duty.on) objective({ text: 'Park inside the bus stop box', x: g.objective?.x, z: g.objective?.z }); g.events.emit('stop:near', { stop: s, dist: Math.max(0, left) }); } // the strip already has the name
+      if (g.duty.on && !lost && left < 140 && left > -8 && away < 160) objective({ text: empty ? 'Nobody waiting, no bell. Drive on' : i === count() - 1 ? 'Last stop. Park inside the box' : g.pax.waiting(s) ? 'People waiting. Park inside the box' : 'The bell has rung. Park inside the box', x: s.bx, z: s.bz }); // one line that says it all: the board of a duty has room for no more
       if (b.doorsWant && v < 0.6 && b.doorF > 0.02) { let k = i; while (k < Math.min(count(), i + 3) && !inReach(stopAt(k))) k++; if (k < Math.min(count(), i + 3)) { openAt(k); return; } if (b.doorF > 0.9) doorsAway(); }
-      if (left < -30 && away > 28 && self.off < 30) { miss(i, true); goOn(i + 1); }
+      if ((empty ? left < -12 && away > 10 : left < -30 && away > 28) && self.off < 30) { leaveOut(i, true); goOn(i + 1); }
     },
   };
   // ---- what happens around the bus

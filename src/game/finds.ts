@@ -44,7 +44,7 @@ export function createFinds(g: Game): FindsPlus {
 
   /** Into the album, with pay, words and, for the last one, the prize. */
   function found(id: SetId, thing: { id: string; name: string; text: string }): boolean {
-    if (known(id, thing.id)) return false; const s = sets.find((x) => x.id === id)!; list(id).push(thing.id); const have = s.items.filter((i) => known(id, i.id)).length;
+    if (g.duty.on || known(id, thing.id)) return false; const s = sets.find((x) => x.id === id)!; list(id).push(thing.id); const have = s.items.filter((i) => known(id, i.id)).length;
     g.events.emit('collect', { set: id, id: thing.id, name: thing.name, have, of: s.items.length }); if (HEAD[id]) g.hud.toast(HEAD[id], thing.text, 'info'); if (PAY[id]) g.money(PAY[id], thing.name); if (have === s.items.length) prize(s); g.persist(); return true;
   }
   function prize(s: AlbumSet & { id: SetId }) {
@@ -101,7 +101,7 @@ export function createFinds(g: Game): FindsPlus {
   return {
     sets, blips, drink, roll,
     update(dt) {
-      const play = g.mode === 'drive' || g.mode === 'walk', due = (t -= dt) <= 0; if (due) { t = LOOK; shelf.look(); } if (!play) return; // behind the title the things already stand there
+      const play = g.mode === 'drive' || g.mode === 'walk', due = (t -= dt) <= 0; if (due) { t = LOOK; shelf.look(g.duty.on); } if (g.duty.on) { blips.length = 0; burst.update(dt); cats.update(dt); return; } /* at work nobody collects; the cats still live here */ if (!play) return; // behind the title the things already stand there
       if (due) { coins.look(); if (g.jobs.closed) blips.length = 0; /* race night: eyes on the road */ else { cards.look(); lead(); if (++k % 2) mark(); } } if (shot > 0) shot -= dt; else photo(); burst.update(dt); coins.update(dt); cats.update(dt);
       const b = g.bus, S = b.spec, walk = g.view === 'walk', front = S.wheelbase / 2 + S.frontOverhang + 0.5;
       for (let n = shelf.near.length - 1; n >= 0; n--) {

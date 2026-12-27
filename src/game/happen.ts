@@ -18,6 +18,8 @@ import { street } from './happen/street';
 const ACTS: Act[] = [...animals, ...roads, ...people, ...party, ...street, ...fun], VIEWS = ACTS.filter((a) => a.scenic), FIRST = 34, GAP = [30, 65] as const, LONGEST = 150, AWAY = 190 /* metres: the bus went another way */;
 const REST = [60 * 60e3, 15 * 60e3] /* no surprise twice in an hour while there are others for this place, and never twice in a quarter of an hour: a joke is best the first time */;
 /** All that somebody meets while still learning where the brake is. */ const EASY = new Set(['otters', 'mynahs', 'icecream', 'directions', 'cat', 'durian', 'tourist', 'lizard']);
+/** In a duty: what a captain may really meet in a year of driving, the animals only now and then. Left out: cat (snores in the bus bay), trolley (flying eggs, a coin), lion, flypast, fireworks (a few days a year), uncle (parade on a scooter), durian (not allowed on buses), wedding (push-ups in the bus lane), sofa, duck. */
+const WORK: Record<string, number> = { roadworks: 1, stalled: 1, marshal: 0.7, flood: 1, queue: 0.7, icecream: 0.8, directions: 0.5, tourist: 0.7, mynahs: 0.8, otters: 0.3, lizard: 0.3 }, WORKGAP = [180, 420] as const;
 interface Live { id: string; show: Show; cast: Cast; age: number; over: number; /** Seconds the bus, or the queue it is in, has stood behind this. */ held: number }
 /** Waiting is funny for some seconds only: then the surprise hurries, then the lane is open, whatever happens. The horn is worth a few seconds. */ const HURRY = 5.5, OPEN = 9.5, HORN = 3;
 
@@ -26,7 +28,7 @@ export function createHappen(g: Game): HappenPlus {
   const road = new Road(g), fx = createFx(g), models = createModels(), sound = createSounds(g), crash = createCrash(g, fx, sound), clock = createClock(g), E = g.events; let warm = 3, warming = true, near: typeof g.peds.near | null = null;
   const t: Tools = { g, road, fx, models, sound, cast: null as unknown as Cast, horn: 0, toot: false, honk: 0, stood: 0, forced: false, hurry: false, tell, riders };
   let live: Live | null = null, resting: Live[] = [], wait = 60, lookT = 0, last = '', before = '', wish = '', wishT = 0, played = 0, rested = 0, treat = false, px = g.bus.x, pz = g.bus.z, erpT = 0, erpSaid = -999, first = true; /** This shift / since the page was opened: a joke is best the first time. */ const today = new Set<string>(), met = (g.save.met ??= {}); const passed = new Map<object, number>();
-  const newbie = () => !Object.values(g.save.routes).some((r) => r.plays > 0), pause = () => (GAP[0] + g.random() * (GAP[1] - GAP[0])) * (g.shift.route ? 1 : 0.5) /* no stops to keep anybody busy in free roam */;
+  const newbie = () => !Object.values(g.save.routes).some((r) => r.plays > 0), likely = (a: Act) => (g.duty.on ? (WORK[a.id] ?? 0) : 1), pause = () => g.duty.on ? WORKGAP[0] + g.random() * (WORKGAP[1] - WORKGAP[0]) : (GAP[0] + g.random() * (GAP[1] - GAP[0])) * (g.shift.route ? 1 : 0.5) /* no stops to keep anybody busy in free roam */;
 
   function drop(l: Live) { try { l.show.end?.(); } catch (e) { console.error('happen', l.id, e); } l.cast.clear(); }
   /** Everything away at once: a teleport, a new shift, the title. */
@@ -42,7 +44,7 @@ export function createHappen(g: Game): HappenPlus {
     try { l.cast.step(dt); return rest ? (l.show.rest?.(dt), false) : l.show.step(dt); } catch (e) { console.error('happen', l.id, e); return true; }
   }
   /** Pick by weight among what fits this place, hour and weather. */
-  function choose(): boolean { const few = Math.min(...ACTS.map((a) => met[a.id]?.[0] ?? 0)), of = (rest: number) => ACTS.map((a) => ({ a, w: a.id === last || Date.now() - (met[a.id]?.[1] ?? 0) < rest || (g.coach.tutorial && !g.shift.done[1] && !EASY.has(a.id)) ? 0 : a.weight(t) * (a.id === before ? 0.4 : 1) / (1 + 1.5 * ((met[a.id]?.[0] ?? 0) - few)) * (0.85 + 0.3 * g.random()) })).filter((x) => x.w > 0), no = new Set<string>(); for (const rest of REST) { const l = of(rest).filter((x) => !no.has(x.a.id)); for (let k = 0; k < 4 && l.length; k++) { let r = g.random() * l.reduce((s, x) => s + x.w, 0), i = 0; while (i < l.length - 1 && (r -= l[i].w) > 0) i++; if (begin(l[i].a, false)) return true; no.add(l[i].a.id); l.splice(i, 1); } } return false; }
+  function choose(): boolean { const few = Math.min(...ACTS.map((a) => met[a.id]?.[0] ?? 0)), of = (rest: number) => ACTS.map((a) => ({ a, w: a.id === last || Date.now() - (met[a.id]?.[1] ?? 0) < rest || (g.coach.tutorial && !g.shift.done[1] && !EASY.has(a.id)) ? 0 : a.weight(t) * likely(a) * (a.id === before ? 0.4 : 1) / (1 + 1.5 * ((met[a.id]?.[0] ?? 0) - few)) * (0.85 + 0.3 * g.random()) })).filter((x) => x.w > 0), no = new Set<string>(); for (const rest of REST) { const l = of(rest).filter((x) => !no.has(x.a.id)); for (let k = 0; k < 4 && l.length; k++) { let r = g.random() * l.reduce((s, x) => s + x.w, 0), i = 0; while (i < l.length - 1 && (r -= l[i].w) > 0) i++; if (begin(l[i].a, false)) return true; no.add(l[i].a.id); l.splice(i, 1); } } return false; }
   /** People at the doors, or the stop so close that the driver has enough to do. */
   function busy(): boolean { const b = g.bus, r = g.shift.route; if (b.doorsWant || b.doorF > 0.05 || b.hold || g.pax.runner > 0) return true; if (!r) return false; const s = g.world.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]]; return Math.hypot(s.bx - b.x, s.bz - b.z) < 60; }
 
@@ -52,7 +54,7 @@ export function createHappen(g: Game): HappenPlus {
       if (!on || (g.coach.tutorial && !g.shift.done[0])) continue; g.audio?.at('erp', b.x, b.y + 2, b.z); if (g.time - erpSaid > 90) { erpSaid = g.time; g.hud.toast('ERP $2.00', 'The company pays, not you', 'info'); if (g.pax.aboard) g.say('erp'); else tell(g, 'boss', 'ERP two dollar. Company pay. You just drive.'); } }
   }
 
-  E.on('shift:start', ({ route }) => { sweep(); today.clear(); road.route(route); wait = newbie() ? FIRST : 18 + g.random() * 25; played = 0; treat = !newbie() && g.random() < 0.55; passed.clear(); });
+  E.on('shift:start', ({ route }) => { sweep(); today.clear(); road.route(route); wait = g.duty.on ? pause() / 2 : newbie() ? FIRST : 18 + g.random() * 25; played = 0; treat = !g.duty.on && !newbie() && g.random() < 0.55; passed.clear(); });
   E.on('shift:end', () => { road.route(null); wait = pause(); }); E.on('mode', ({ mode }) => { if (mode === 'title') { sweep(); road.route(null); wait = 60; } });
   E.on('bus:horn', ({ on }) => { if (on) t.toot = true; else t.honk = t.horn; });
 
@@ -71,7 +73,7 @@ export function createHappen(g: Game): HappenPlus {
       if (live) { live.age += dt; const f = road.found; if (run(live, dt, false) || live.age > LONGEST || Math.hypot(f.x - b.x, f.z - b.z) > AWAY) { live.over = live.age; resting.push(live); live = null; wait = pause(); rested = 0; if (resting.length > 3) drop(resting.shift()!); } }
       else if (wish) { wishT -= dt; if ((lookT -= dt) <= 0) { lookT = 0.4; const a = ACTS.find((x) => x.id === wish)!; if (begin(a, true) || wishT <= 0) wish = ''; } }
       else if (!self.quiet && g.mode === 'drive' && !g.jobs.closed) {
-        wait -= dt; rested += dt; if ((lookT -= dt) <= 0) { lookT = treat ? 0.2 : 1; if ((treat || wait <= 0) && !busy() && !(newbie() && (played < FIRST || !g.shift.done[0])) && g.law.level < 4) { if (treat && rested > 12 && VIEWS.some((a) => !today.has(a.id) && a.weight(t) > 0 && begin(a, false))) { treat = false; wait = pause(); } else if (wait <= 0 && choose()) wait = pause(); } }
+        wait -= dt; rested += dt; if ((lookT -= dt) <= 0) { lookT = treat ? 0.2 : 1; if ((treat || wait <= 0) && !busy() && !(newbie() && !g.duty.on && (played < FIRST || !g.shift.done[0])) && g.law.level < 4) { if (treat && rested > 12 && VIEWS.some((a) => !today.has(a.id) && a.weight(t) > 0 && begin(a, false))) { treat = false; wait = pause(); } else if (wait <= 0 && choose()) wait = pause(); } }
       }
       t.toot = false; t.honk = 0; if (!b.horn) t.horn = 0;
     },

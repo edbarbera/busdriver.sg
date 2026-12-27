@@ -66,11 +66,11 @@ export function createJobs(g: Game): JobsPlus {
 
   const self: JobsPlus = {
     blips: [], prix, get closed() { return prix.on; }, get way() { return prix.way ?? guide.line; }, get lead() { return guide.lead; }, roads, errors, kinds: KINDS, get desk() { return desk; }, get wait() { return wait; }, get busy() { return !!desk || !!ask || !!seek || prix.on; }, get asking() { return ask?.l ?? null; }, get riders() { let n = 0; if (desk) for (const c of desk.crews) n += c.aboard; return n; }, get cup() { return !!desk?.cup; }, get taken() { return desk?.phase === 'on'; },
-    force(k) { if (g.mode !== 'drive' || g.shift.route) return false; wipe(); return call(k); }, stop: wipe,
+    force(k) { if (g.mode !== 'drive' || g.shift.route || g.duty.on) return false; wipe(); return call(k); }, stop: wipe,
     update(dt) {
       if (g.mode === 'menu') return; // paused: everything stays as it is
-      if (prix.on) { if (g.mode !== 'drive' || g.shift.route) prix.stop(); else { if (on) { on = false; wipe(); } guide.update(null, dt); prix.update(dt); self.blips = prix.blips; return; } }
-      if (g.mode !== 'drive' || g.shift.route) { if (on) { on = false; wipe(); self.blips = NONE; } guide.update(null, dt); return; }
+      if (prix.on) { if (g.mode !== 'drive' || g.shift.route || g.duty.on) prix.stop(); else { if (on) { on = false; wipe(); } guide.update(null, dt); prix.update(dt); self.blips = prix.blips; return; } }
+      if (g.mode !== 'drive' || g.shift.route || g.duty.on /* on the way to the first stop the captain is at work too */) { if (on) { on = false; wipe(); self.blips = NONE; } guide.update(null, dt); return; }
       const b = g.bus, jump = Math.hypot(b.x - px, b.z - pz) > 150 /* less is the tow truck: the job goes on */; px = b.x; pz = b.z; if (!on || jump) { wipe(); on = true; wait = FIRST; still = 0; return; } // put somewhere else: a new day
       for (let i = old.length - 1; i >= 0; i--) { const o = old[i]; o.desk.step(dt); if ((o.t += dt) > 6 && (o.t > 45 || o.desk.cast.out)) { o.desk.clear(); old.splice(i, 1); } }
       if (desk && job) {

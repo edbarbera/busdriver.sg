@@ -34,7 +34,7 @@ export function createShock(g: Game, talk: Talk): Shock {
       const sp = Math.hypot(o.vx, o.vz); if (sp > 0.03) { axis.set(o.vz / sp, 0, -o.vx / sp); o.spin.premultiply(dq.setFromAxisAngle(axis, (sp * dt) / R)); }
       v.set(o.x, o.y, o.z); if (!o.out) v.applyMatrix4(B); m.compose(v, o.spin, one); mesh!.setMatrixAt(i, m); if (Math.hypot(v.x - g.px, v.z - g.pz) < 60) seen = true;
     });
-    mesh!.instanceMatrix.needsUpdate = true; if (left > 2 && !told) { told = true; g.hud.toast('Somebody\'s oranges got off', 'Without tapping out', 'info'); g.points(10, 'Fruit delivery', { x: v.x, y: v.y + 1, z: v.z }); }
+    mesh!.instanceMatrix.needsUpdate = true; if (left > 2 && !told && !g.duty.on) { told = true; g.hud.toast('Somebody\'s oranges got off', 'Without tapping out', 'info'); g.points(10, 'Fruit delivery', { x: v.x, y: v.y + 1, z: v.z }); }
     if (!seen || (left && age > 90)) drop();
   }
   const self: Shock = {
