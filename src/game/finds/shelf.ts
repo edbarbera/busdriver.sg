@@ -5,7 +5,7 @@ const CELL = 200, NEAR = 340, FAR = 440, CLOSE = 45;
 /** y = above the ground when `onGround`, otherwise a height in the world. */
 export interface Item { id: string; kind: PropKind; x: number; y: number; z: number; h: number; seed?: number; sy?: number; onGround: boolean; gone: boolean; ref: PropRef | null }
 interface Group { key: string; kind: PropKind; cx: number; cz: number; items: Item[]; up: boolean }
-export interface Shelf { near: Item[]; add(items: Item[]): void; /** Build this item's group again: its seed or place has changed. */ redo(i: Item): void; hide(i: Item): void; show(i: Item): void; /** A few times a second. */ look(): void }
+export interface Shelf { near: Item[]; add(items: Item[]): void; /** Build this item's group again: its seed or place has changed. */ redo(i: Item): void; hide(i: Item): void; show(i: Item): void; /** A few times a second. bare = without what only a game would put there: tokens and golden tickets. */ look(bare?: boolean): void }
 
 export function createShelf(g: Game): Shelf {
   const groups = new Map<string, Group>(), near: Item[] = [], keyOf = (i: Item) => `finds:${Math.floor(i.x / CELL)}_${Math.floor(i.z / CELL)}:${i.kind}`;
@@ -20,10 +20,10 @@ export function createShelf(g: Game): Shelf {
     add(items) { for (const i of items) { const key = keyOf(i); let o = groups.get(key); if (!o) groups.set(key, (o = { key, kind: i.kind, cx: (Math.floor(i.x / CELL) + 0.5) * CELL, cz: (Math.floor(i.z / CELL) + 0.5) * CELL, items: [], up: false })); if (o.up) down(o); o.items.push(i); } },
     redo(i) { const o = groups.get(keyOf(i)); if (o?.up) up(o); },
     hide(i) { i.gone = true; i.ref?.hide(); }, show(i) { i.gone = false; i.ref?.show(); },
-    look() {
+    look(bare = false) {
       near.length = 0;
       for (const o of groups.values()) {
-        const d = Math.max(Math.abs(o.cx - g.px), Math.abs(o.cz - g.pz)); if (o.up ? d > FAR : d < NEAR) { if (o.up) down(o); else up(o); }
+        const d = Math.max(Math.abs(o.cx - g.px), Math.abs(o.cz - g.pz)); const no = bare && (o.kind === 'token' || o.kind === 'ticket'); if (o.up ? no || d > FAR : !no && d < NEAR) { if (o.up) down(o); else up(o); }
         if (o.up && d < CELL / 2 + CLOSE) for (const i of o.items) if (!i.gone && Math.abs(i.x - g.px) < CLOSE && Math.abs(i.z - g.pz) < CLOSE) near.push(i);
       }
     },

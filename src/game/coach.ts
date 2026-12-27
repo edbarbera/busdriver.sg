@@ -21,6 +21,7 @@ export interface CoachPlus extends Coach {
   /** Put the bus back on the nearest lane. False when there is no road around. */
   rescue(): boolean;
 }
+/** Not in a duty: shopping, sights, music and other things for a free afternoon. */ const LEISURE = new Set(['free', 'result', 'pay', 'hawker', 'photo', 'collect', 'talk', 'radio']);
 const PAUSE = 6, AGAIN = 12, STEP = 0.1, ROOM = 250; // metres before the very first stop: enough to learn go, steer and brake one after the other
 
 export function createCoach(g: Game): CoachPlus {
@@ -36,7 +37,7 @@ export function createCoach(g: Game): CoachPlus {
   const times = (id: string) => (H[id] ? 1 : 0) + (H[id + ':2'] ? 1 : 0);
   /** Before the first stop is done there is enough to learn: go, steer, stop, doors. Everything else waits. */
   const fresh = () => f.tut && f.passed === 0 && f.drive && !!g.shift.route;
-  const open = (L: Lesson) => !H['ok:' + L.id] && times(L.id) < 2 && !(L.drill && f.old) && (L.drill || L.tough || !fresh()) && (L.drill || L.tough || f.T - (at.get(L.id) ?? -999) > 180) && L.when();
+  const open = (L: Lesson) => !(g.duty.on && LEISURE.has(L.id)) && !H['ok:' + L.id] && times(L.id) < 2 && !(L.drill && f.old) && (L.drill || L.tough || !fresh()) && (L.drill || L.tough || f.T - (at.get(L.id) ?? -999) > 180) && L.when();
 
   // ---- the card
   function draw(c: Card) { cur!.key = c.text + c.keys + c.touch; cur!.at = f.T; cur!.dev = g.input.device; E.emit('hint', { id: cur!.L.id, text: c.text, keys: c.keys, touch: c.touch, sticky: true }); }
@@ -72,7 +73,7 @@ export function createCoach(g: Game): CoachPlus {
     else if (f.T > hush && f.T - ended > PAUSE && other <= 0) {
       const calm = f.safe > 2.5; let L = lessons.find((l) => l.tough && open(l)); while (!L && calm && asked.length && !fresh()) { const a = asked.shift()!; if (a.until > f.T) L = a.L; } L ??= calm ? lessons.find((l) => !l.tough && open(l)) : undefined; if (L) start(L);
     }
-    more.tick(dt, !!cur || other > 0 || f.T < hush);
+    if (g.duty.on) more.drop(); else more.tick(dt, !!cur || other > 0 || f.T < hush);
   }
 
   /** The bus cannot get out by itself: pushing for long without moving, or standing far from any road. */
@@ -113,8 +114,8 @@ export function createCoach(g: Game): CoachPlus {
   /** One remark now and then, not one for each scratch. */
   const said = new Map<Situation, number>(), react = (sit: Situation, n?: number, gap = 14, same = 60) => { if (g.time - reactT < gap || g.time - mei.last < 4 || g.time - (said.get(sit) ?? -999) < same) return; reactT = g.time; said.set(sit, g.time); mei.say(sit, n); };
   let modeWas = g.mode; E.on('mode', ({ mode }) => { if (mode === 'drive' && (modeWas === 'title' || modeWas === 'results')) begin(false); if (mode === 'title' || mode === 'results') { end(); more.drop(); self.tutorial = first = false; if (mode === 'title') mei.reset(); } modeWas = mode; }); // on the results page she still has her say about the stars
-  E.on('shift:start', ({ route }) => { begin(route === g.world.routes[0] && !f.old); first = self.tutorial && !H['ok:slow']; });
-  E.on('shift:end', ({ result }) => { self.tutorial = false; mei.reset(); if (result.stars > 0) news.result = 0; mei.say(result.stars >= 3 ? 'boss_stars3' : result.stars === 2 ? 'boss_stars2' : 'boss_stars1'); });
+  E.on('shift:start', ({ route }) => { begin(route === g.world.routes[0] && !f.old && !g.duty.on /* the first shift stops the clock and moves the bus: not in a duty, where the cards about the pedals still come */); first = self.tutorial && !H['ok:slow']; });
+  E.on('shift:end', ({ result }) => { self.tutorial = false; mei.reset(); if (g.duty.on) return; if (result.stars > 0) news.result = 0; mei.say(result.stars >= 3 ? 'boss_stars3' : result.stars === 2 ? 'boss_stars2' : 'boss_stars1'); });
   E.on('hint', (e) => { if (e.id !== cur?.L.id) { if (cur) end(); other = 4 + e.text.length * 0.055; } }); // a card from somebody else
   E.on('bus:brake', (e) => { if (e.hard > 0.35 && f.drive) news.brake = 0; });
   E.on('pax:bell', () => { news.bell = 0; });
@@ -124,7 +125,7 @@ export function createCoach(g: Game): CoachPlus {
   E.on('complaint', (e) => { if (e.delta <= 0) return; if (!H.complaint) news.complaint = 0; else if (e.level > 1.5 && Math.floor(e.level) > Math.floor(e.level - e.delta)) react('boss_complaint', e.level > 3 ? 2 : 1); });
   E.on('bus:horn', (e) => { if (e.on && f.moved > 5) did.add('horn'); });
   E.on('offence', (e) => { if (e.kind === 'redlight') react('boss_red_light', 1); else if (e.kind === 'speeding') react('boss_speeding'); else if (e.kind === 'crash') react('boss_crash'); else if (e.kind === 'pavement') react('boss_pavement', undefined, 14, 150); });
-  E.on('stop:arrive', (e) => { if (e.grade === 'zai' && H['ok:shut']) react('boss_praise', undefined, 4, 150); });
+  E.on('stop:arrive', (e) => { if (e.grade === 'zai' && H['ok:shut'] && !g.duty.on) react('boss_praise', undefined, 4, 150); });
   E.on('stop:depart', (e) => { if (e.early) react('boss_early'); });
 
   const self: CoachPlus = {

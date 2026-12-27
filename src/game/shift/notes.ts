@@ -1,6 +1,6 @@
 // The two or three lines at the bottom of the ticket: what people will remember of this very shift.
 export interface Tally {
-  stops: number; /** dollars, taken from the pay */ fines: number; zai: number; steady: number; missed: string[]; leftEarly: string; reds: number; cars: number; walls: number; props: number; people: number; pavement: string; police: boolean; waited: string; left: string; shaves: number;
+  stops: number; /** duty: driven past because nobody wanted the bus */ passed?: number; /** dollars, taken from the pay */ fines: number; zai: number; steady: number; missed: string[]; leftEarly: string; reds: number; cars: number; walls: number; props: number; people: number; pavement: string; police: boolean; waited: string; left: string; shaves: number;
   brakeAt: string; brakeBy: number; turnAt: string; turnBy: number; late: number; idle: number; pax: number; comfort: number; onTime: number; grief: number; sacked: boolean; to: string;
 }
 export const blankTally = (): Tally => ({ stops: 0, fines: 0, zai: 0, steady: 0, missed: [], leftEarly: '', reds: 0, cars: 0, walls: 0, props: 0, people: 0, pavement: '', police: false, waited: '', left: '', shaves: 0, brakeAt: '', brakeBy: 0, turnAt: '', turnBy: 0, late: 0, idle: 0, pax: 0, comfort: 1, onTime: 0, grief: 0, sacked: false, to: '' });

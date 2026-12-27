@@ -44,7 +44,7 @@ export function createLaw(g: Game): Law {
   }
   /** What people do when the level reaches k. */
   function grow(k: number) {
-    const b = g.bus;
+    const b = g.bus; if (g.duty.on && k < 3) return; // no phones and no KenaCam on a working day; the control room and the police stay
     if (k === 1) { const [who, line] = FILM[Math.floor(g.random() * FILM.length)]; g.hud.flash('photo'); g.events.emit('say', { who, line, x: b.x + Math.cos(b.heading) * 5, y: b.y + 1.6, z: b.z - Math.sin(b.heading) * 5, from: 'world' }); }
     if (k === 2) g.hud.toast(`“${why === 'other' ? 'This bus captain, wah, I got no words' : RULE[why].post}”`, `Going round on KenaCam, ${(1200 + Math.floor(g.random() * 7800)).toLocaleString('en-SG')} shares`, 'bad');
     if (k === 3) g.hud.toast('The control room phone is ringing', 'It is about you', 'bad'); // the coach lets Auntie Mei speak
@@ -71,7 +71,7 @@ export function createLaw(g: Game): Law {
     const b = g.bus, S = b.spec; held = STOP; b.hold = true; copT = 0; copZ = S.wheelbase / 2 + S.frontOverhang - 1.5 - 7; if (cop) g.crowd.free(cop); cop = g.crowd.spawn('police', 12 + g.save.stats.fines % 40); chase = false; clean = 0; g.traffic.chase(false);
     if (!cop) { g.say('police_stop', 'police', { x: b.x - Math.cos(b.heading) * 2, y: b.y + 1.7, z: b.z + Math.sin(b.heading) * 2 }); ticket(); }
   }
-  function ticket() { const have = g.save.money, cost = self.level > 4.6 ? 24 : 12, short = Math.max(0, Math.round(cost - have)); broke = short > 0 && !g.shift.route && !g.coach.tutorial && !g.jobs.riders && !g.jobs.taken && g.view !== 'walk'; const owes = short > 0 && !broke && !g.coach.tutorial; g.save.stats.fines++; g.money(-cost, SUMMONS); if (owes) { g.save.owed = Math.min(40, (g.save.owed ?? 0) + short); g.persist(); } g.audio?.play('summons'); g.hud.toast(SUMMONS, !short ? cost > 12 ? 'Double, for the whole parade' : 'Drive nicely now' : broke ? 'You cannot pay, so you work for it' : owes ? `Not enough. The next $${short} you earn is his` : 'First day at work. He closed one eye', 'bad'); endChase(1, 'the police let you go'); }
+  function ticket() { const have = g.save.money, cost = self.level > 4.6 ? 24 : 12, short = Math.max(0, Math.round(cost - have)); broke = short > 0 && !g.shift.route && !g.duty.on && !g.coach.tutorial && !g.jobs.riders && !g.jobs.taken && g.view !== 'walk'; const owes = short > 0 && !broke && !g.coach.tutorial; g.save.stats.fines++; g.money(-cost, SUMMONS); if (owes) { g.save.owed = Math.min(40, (g.save.owed ?? 0) + short); g.persist(); } g.audio?.play('summons'); g.hud.toast(SUMMONS, !short ? cost > 12 ? 'Double, for the whole parade' : 'Drive nicely now' : broke ? 'You cannot pay, so you work for it' : owes ? `Not enough. The next $${short} you earn is his` : 'First day at work. He closed one eye', 'bad'); endChase(1, 'the police let you go'); }
   function officer(dt: number) {
     if (!cop) return; if (broke && g.view === 'walk') { broke = false; g.crowd.free(cop); cop = null; return; } /* he waits on the pavement now, foot/errands.ts */ const b = g.bus, S = b.spec, was = copT; copT += dt; const said = (t: number) => was < t && copT >= t;
     if (held > 0) {

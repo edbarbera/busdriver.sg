@@ -1,9 +1,10 @@
 // The passengers of the player's bus: waiting, flagging, queueing, tapping, riding, ringing, stepping off, and the one who comes running.
 import * as THREE from 'three';
-import type { BusStop, RouteDef } from '../core/types';
+import type { BusStop, PedKind, RouteDef } from '../core/types';
 import { clamp, damp, lerp } from '../core/shared';
 import type { Game, Pax } from './api';
 import { arrived, left, newFolk, pickKind, walk, type Folk } from './pax/folk';
+import { dutyDest, dutyPlans, outAt } from './pax/crowds';
 import { createInside } from './pax/inside';
 import { KERB, gate, hash, hasShelter, local, makePlans, pavement, places, slot, world, type Plan } from './pax/stop';
 import { createShock } from './pax/shock';
@@ -12,14 +13,16 @@ import { createTalk } from './pax/talk';
 /** One stop with the doors open, until the bus rolls away. */
 interface Exchange { plan: Plan; t: number; total: number; hid: Folk[] /* counted riders who get off */; offT: number; hidT: number; inT: number; ahead: Folk | null; ran: boolean; fin: boolean; full: boolean; pace: number; edgeF: number; edgeR: number }
 
-export function createPax(g: Game): Pax {
+/** Somebody on board, as it is put away with a trip: who, and where they get off. */ export type Rider = [kind: PedKind, seed: number, dest: number];
+export interface PaxPlus extends Pax { /** Everybody on board. */ riders(): Rider[]; /** Duty: these sit in the bus when the trip goes on. Before shift:start. */ resume(l: Rider[]): void; /** Duty: is there a reason to stop at the i-th stop of the route? Somebody waits there (or did, until the bus went past), or the bell has rung for it. */ wants(i: number): boolean }
+export function createPax(g: Game): PaxPlus {
   const low = g.quality.tier === 'low', MAX = low ? 20 : 30, RIDE = low ? 10 : 22, SEE = low ? 110 : 170, W = g.world;
   let plans: Plan[] = [], route: RouteDef | null = null, inside = createInside(g.bus.model), X: Exchange | null = null, slowT = 0, bumpT = -9, served = -1, lx = 0, lz = 0, vx = 0, vz = 0;
   const on: Folk[] = [], street: Folk[] = [], leaving: Folk[] = [], talk = createTalk(g, () => shock.hit(1, on, 'sharp_turn')), shock = createShock(g, talk), B = new THREE.Matrix4(), v3 = new THREE.Vector3(), uv = { u: 0, l: 0 }, pt = { x: 0, z: 0 }, spot = { x: 0, y: 0, z: 0, hd: 0 }, push = { x: 0, z: 0, nx: 0, nz: 0, hit: null as never }, view = new THREE.Vector3();
   if (W.stops.length) pavement(W, W.stops[0]); // measures all pavements once, while the game still loads
   const drop = <T>(a: T[], x: T) => { const i = a.indexOf(x); if (i >= 0) a.splice(i, 1); }, free = (p: Folk) => { if (p.h) { g.crowd.free(p.h); p.h = null; } }, rain = () => g.env.rain > 0.12;
   const drawn = () => { let n = 0; for (const p of on) if (p.h) n++; for (const p of street) if (p.h) n++; return n; }, draw = (p: Folk) => { if (!p.h && drawn() < MAX) p.h = g.crowd.spawn(p.kind, p.seed); };
-  const cap = () => g.bus.spec.seats + g.bus.spec.stand;
+  const cap = () => g.bus.spec.seats + g.bus.spec.stand, see = () => (g.duty.on ? Math.max(SEE, 160) : SEE) /* whoever may drive past an empty stop must see from far that it is not empty */;
 
   // ---- frames
   function frame() { const m = g.bus.model.group, body = m.children[0]; body.updateMatrix(); B.multiplyMatrices(m.matrixWorld, body.matrix); }
@@ -101,10 +104,11 @@ export function createPax(g: Game): Pax {
   function toExit(p: Folk) { p.st = 'exit'; p.side = p.z > inside.rz || p.y > 2 ? 1 : -1; p.gx = 1e9; p.pace = 1.35; if (p.seat < 0 && p.stand < 0) p.y = inside.floor(p.z); if (!leaving.includes(p)) leaving.push(p); }
   const far = (p: Folk) => Math.abs(p.z - inside.rz) + Math.abs(p.x) + (p.y > 2 ? 9 : 0) + (p.seat >= 0 ? 0.6 : 0);
   function chooseStop(i: number, r: number) { // three or four stops on average, never too many for one door
+    if (g.duty.on && route) return dutyDest(W, route, i, g.env.hour, r, (j) => on.reduce((n, p) => n + +(p.dest === j), 0));
     const end = route ? route.stops.length - 1 : i; let j = i + 1; while (j < end && r > 0.24) { r = (r - 0.24) / 0.76; j++; } while (j < end && on.reduce((n, p) => n + +(p.dest === j), 0) >= 9) j++; return Math.min(end, Math.max(j, i + 1));
   }
   function tapped(p: Folk) {
-    drop(street, p); on.push(p); self.aboard++; g.bus.cab.tap?.(); g.events.emit('pax:tap', { kind: p.card, ok: true }); g.events.emit('pax:board', { count: 1, total: self.aboard }); p.dest = chooseStop(X!.plan.i, (p.seed % 997) / 997); findPlace(p); toPlace(p);
+    drop(street, p); on.push(p); self.aboard++; g.bus.cab.tap?.(); g.events.emit('pax:tap', { kind: p.card, ok: true }); g.events.emit('pax:board', { count: 1, total: self.aboard }); p.dest = chooseStop(X?.plan.i ?? Math.max(0, served) /* tapped while the bus already rolled */, (p.seed % 997) / 997); findPlace(p); toPlace(p);
     if (p.ran) { talk.say('thank_you', p, false, true); p.ran = false; } // the shift gives the points
     else if (p.r < 0.4) talk.say(g.shift.late > 75 ? 'board_complain_late' : 'board_greet', p); else if (self.aboard > cap() * 0.9) talk.say('full_bus', on);
   }
@@ -116,6 +120,7 @@ export function createPax(g: Game): Pax {
   // ---- doors open
   const upcoming = () => Math.max(Math.min(g.shift.next, plans.length - 1), served + 1);
   function begin(stop: BusStop, last: boolean) {
+    if (g.duty.on && route && g.shift.next >= outAt(route)) last = true;
     let i = -1; plans.forEach((p, k) => { if (p.stop === stop && (i < 0 || Math.abs(k - g.shift.next) < Math.abs(i - g.shift.next))) i = k; });
     const p = plans[i] ?? { i, stop, n: 0, runners: 0, bell: 0, here: [], line: null, shelter: false, phase: 'wait', doorU: 4.55, rung: true, served: false }; if (!p.here) setUp(p, true); if (last) p.n = 0;
     if (p.phase !== 'form') form(p); stopped(p); p.rung = true; for (const f of on) if ((last || f.dest <= i) && f.st !== 'exit' && f.h) { f.dest = i; toExit(f); }
@@ -150,13 +155,13 @@ export function createPax(g: Game): Pax {
 
   // ---- a few times a second
   function look() {
-    const b = g.bus, cam = g.camera, t = upcoming(); cam.getWorldDirection(view);
+    const b = g.bus, t = upcoming();
     for (let k = served; k < plans.length; k++) { const p = plans[k]; if (!p || p === X?.plan) continue; const d = Math.hypot(b.x - p.stop.bx, b.z - p.stop.bz);
-      if (!p.here) { if (k >= t && k < t + 3 && !p.served && p.phase !== 'gone' && d < SEE && (d < 60 || g.stream.ready(p.stop.x, p.stop.z, 20))) setUp(p); continue; }
+      if (!p.here) { if (k >= t && k < t + 3 && !p.served && p.phase !== 'gone' && d < see() && (d < 60 || g.stream.ready(p.stop.x, p.stop.z, 20))) setUp(p); continue; }
       let few = 3; for (const f of p.here) if (!f.h && few-- > 0) draw(f);
-      if (d > SEE + 40) { take(p); p.phase = 'wait'; continue; } if (!p.here.length) continue;
+      if (d > see() + 40) { take(p); p.phase = 'wait'; continue; } if (!p.here.length) continue;
       local(p.stop, b.x, b.z, uv); const u = uv.u, l = uv.l, v = Math.abs(b.speed), coming = u < 3 && Math.abs(l) < 14 && Math.cos(b.heading - p.stop.heading) > 0.3;
-      if (p.phase === 'wait' && coming && u > -50 && v > 0.4) flag(p); if (p.phase !== 'form' && Math.abs(l) < 7 && (u > -17 || (u > -24 && v < 1)) && u < 12) form(p);
+      if (p.phase === 'wait' && (g.duty.on ? k === t && early(k) : coming && u > -50) && v > 0.4) flag(p); if (p.phase !== 'form' && Math.abs(l) < 7 && (u > -17 || (u > -24 && v < 1)) && u < 12) form(p);
       if (p.phase === 'form') { if (v < 0.3 && Math.hypot(u, l) < 14) stopped(p); else if (u > 34 || (u > 14 && k < t)) giveUp(p); }
     }
     const next = plans[t]; let n = 0; if (next && next !== X?.plan) {
@@ -167,8 +172,12 @@ export function createPax(g: Game): Pax {
     for (let i = 1; i < leaving.length; i++) if (far(leaving[i]) < far(leaving[i - 1]) - 0.9) { const p = leaving[i]; leaving[i] = leaving[i - 1]; leaving[i - 1] = p; } // clearly nearer goes first; no pushing at the door
     // who is drawn
     if (!X && b.doorF < 0.05 && Math.abs(b.speed) > 3) { const room = Math.min(RIDE, MAX - street.length); trim(room); fill(room); const s = on.find((p) => p.st === 'ride' && p.seat < 0 && p.r > 0.3 && p.dest > t); if (s) { const was = s.stand; s.stand = -1; findPlace(s); if (s.seat < 0) s.stand = was; else if (s.h) toPlace(s); else sitDown(s); } }
-    for (const p of street.slice()) if (p.st === 'away' && p.cross <= 0) { const dx = p.x - cam.position.x, dz = p.z - cam.position.z, d = Math.hypot(dx, dz), behind = dx * view.x + dz * view.z < 0; p.t += 0.2; if (d > 75 || (behind && d > 6 && p.t > 3) || (arrived(p) && (d > 45 || p.t > 60)) || !p.h) { free(p); drop(street, p); } }
+    tidy();
   }
+  /** Duty: the arm goes out while a full bus can still stop softly for it. */
+  const early = (k: number) => { const d = route!.stopS[k] - g.shift.along, v = Math.abs(g.bus.speed); return d > -3 && d < Math.max(55, (v * v) / 2.2 + v * 3); };
+  /** Who is done here goes off the list once nobody can see them. */
+  function tidy() { const cam = g.camera; cam.getWorldDirection(view); for (const p of street.slice()) if (p.st === 'away' && p.cross <= 0) { const dx = p.x - cam.position.x, dz = p.z - cam.position.z, d = Math.hypot(dx, dz), behind = dx * view.x + dz * view.z < 0; p.t += 0.2; if (d > 75 || (behind && d > 6 && p.t > 3) || (arrived(p) && (d > 45 || p.t > 60)) || !p.h) { free(p); drop(street, p); } } }
   /** The bus on the pavement: people jump clear, land on their backside, and have an opinion. */
   function dodge(p: Folk) {
     const b = g.bus, f = b.spec.wheelbase / 2 + b.spec.frontOverhang, r = b.spec.wheelbase / 2 + b.spec.rearOverhang; b.toLocal(p.x, p.z, pt); if (Math.abs(pt.x) > 1.55 || pt.z > f + 0.35 || pt.z < -r - 0.3) return; const v = Math.abs(b.speed), side = pt.x >= 0 ? 1 : -1;
@@ -214,20 +223,31 @@ export function createPax(g: Game): Pax {
   }
 
   g.events.on('bus:bump', (e) => { if (e.what !== 'person' && e.what !== 'kerb' && e.speed > 3) shock.hit(2, on); });
-  g.events.on('stop:missed', ({ stop }) => { for (const p of plans) if (p.stop === stop && p.here?.length && p !== X?.plan) giveUp(p); });
+  g.events.on('stop:missed', ({ stop }) => { for (const p of plans) if (p.stop === stop && p.here?.length && p !== X?.plan && (!g.duty.on || p.i === g.shift.next /* a loop calls here twice */)) giveUp(p); });
+  g.events.on('shift:start', () => { if (g.duty.on) route = null; }); // the next trip of the same service: new people
 
-  function clear() { for (const p of on) free(p); for (const p of street) free(p); on.length = street.length = leaving.length = 0; plans = []; X = null; served = -1; self.aboard = self.wantOff = 0; self.progress = 0; talk.reset(); shock.clear(); lx = lz = vx = vz = 0; }
+  function clear() { const walk = g.duty.on ? street.filter((p) => p.st === 'away' && p.cross <= 0 && !arrived(p)) : []; for (const p of on) free(p); for (const p of street) if (!walk.includes(p)) free(p); on.length = street.length = leaving.length = 0; street.push(...walk); plans = []; X = null; served = -1; self.aboard = self.wantOff = 0; self.progress = 0; talk.reset(); shock.clear(); lx = lz = vx = vz = 0; }
+  /** Duty, a trip is over: the bus is empty, those who got off just now walk on, nobody waits any more. */
+  function over() {
+    for (const p of on) free(p); on.length = leaving.length = 0; for (const p of plans) if (p.here) take(p); for (const p of street.slice()) if (p.st !== 'out' && p.st !== 'away') { free(p); drop(street, p); }
+    X = null; self.aboard = self.wantOff = 0; self.progress = 0; talk.reset(); shock.clear(); lx = lz = vx = vz = 0;
+  }
+  let back: Rider[] = [];
   const self = {
+    riders: () => on.map((p): Rider => [p.kind, p.seed, p.dest]), resume(l: Rider[]) { back = l; },
     aboard: 0, wantOff: 0, progress: 0,
     get done() { return !X || X.fin; },
     get runner() { let t = 0; for (const p of street) if (p.st === 'run') { const s = left(p) / p.pace + 0.6; if (!t || s < t) t = s; } return t; },
-    waiting(stop: BusStop) { let n = 0; for (const p of plans) if (p.stop === stop && !p.served) n += p.here ? p.here.length : p.n; return n; },
+    waiting(stop: BusStop) { let n = 0; for (const p of plans) if (p.stop === stop && !p.served && (!g.duty.on || p.i === g.shift.next)) n += p.here ? p.here.length : p.n; return n; },
+    wants(i: number) { const p = plans[i]; return !p || p.i === plans.length - 1 || p.rung || p.phase === 'gone' || (p.here ? p.here.length : p.n) > 0 && self.aboard < cap(); },
     exchange(stop: BusStop, last: boolean) { if (X?.plan.stop === stop) return; if (X) rollAway(); if (!route) return; frame(); begin(stop, last); },
     near(x: number, z: number, r: number) { for (const p of street) if (!p.aboard && Math.abs(p.x - x) < r && Math.abs(p.z - z) < r) return true; return false; },
     reset() { clear(); route = null; },
     seatPos(i: number) { const s = inside.seats[i]; if (!s) return null; frame(); return new THREE.Vector3(s.x, s.y, s.z).applyMatrix4(B); },
     update(dt: number) {
-      if (g.bus.model !== inside.model) swap(); if (g.shift.route !== route) { clear(); route = g.shift.route; if (route) plans = makePlans(W, route, g.env.hour); } if (!route) return;
+      if (g.bus.model !== inside.model) swap(); if (g.shift.route !== route) { if (g.duty.on && !g.shift.route) over(); else clear(); route = g.shift.route; if (route) plans = g.duty.on ? dutyPlans(W, route, g.env.hour, g.duty.trip) : makePlans(W, route, g.env.hour);
+        if (route && g.duty.on) for (const [kind, seed, dest] of back) { const p = newFolk(kind, seed); p.dest = dest; p.aboard = true; on.push(p); findPlace(p); sitDown(p); self.aboard++; } back = []; }
+      if (!route) { if (street.length) { frame(); if ((slowT -= dt) <= 0) { slowT = 0.2; tidy(); } for (const p of street.slice()) { movePerson(p, dt); show(p); } } return; } // the last ones walk home
       frame(); if ((slowT -= dt) <= 0) { slowT = 0.2; look(); talk.ride(0.2, on, self.aboard / cap(), on.reduce((n, p) => n + +(p.st === 'ride' && p.seat < 0 && p.z > -0.5), 0) > 4); }
       if (X) exchange(dt); lurch(dt); shock.update(dt, on, inside, B); for (const p of plans) if (p.here && p.phase === 'form') settle(p);
       const b = g.bus, risk = Math.abs(b.speed) > 0.05; for (let i = on.length - 1; i >= 0; i--) { const p = on[i]; moveRider(p, dt); show(p); }

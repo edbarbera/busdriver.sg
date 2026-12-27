@@ -1,6 +1,7 @@
 // What is going on, looked at ten times a second: the lessons ask these instead of poking around in the game themselves.
 import type { BusStop } from '../../core/types';
 import type { Game } from '../api';
+import type { PaxPlus } from '../pax';
 
 export interface Facts {
   T: number;                 // seconds of play: menus and results do not count
@@ -43,6 +44,7 @@ export function createFacts(g: Game): Facts & { tick(dt: number): void; begin(fi
         if (g.shift.next !== nextWas) { f.passed += Math.max(0, g.shift.next - nextWas); nextWas = g.shift.next; f.left = 0; f.open = 0; f.served = false; } else f.left += dt;
         const s = (f.stop = w.stops[r.stops[Math.min(g.shift.next, r.stops.length - 1)]]), dx = b.x - s.bx, dz = b.z - s.bz, sn = Math.sin(s.heading), cs = Math.cos(s.heading), a = b.heading - s.heading, ang = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
         f.togo = -(dx * sn + dz * cs); f.wide = dz * sn - dx * cs; f.near = Math.abs(f.wide) < 14 && ang < 0.9 && Math.abs(f.togo) < 400; f.good = Math.abs(f.togo) < 2.2 && Math.abs(f.wide) < 0.85 && ang < 0.14; f.ready = Math.abs(f.togo) < 4.5 && Math.abs(f.wide) < 1.6 && ang < 0.3; f.reach = Math.abs(f.togo) < 9 && Math.abs(f.wide) < 3.2 && ang < 0.7;
+        if (g.duty.on && b.doorF < 0.05 && (g.pax as Partial<PaxPlus>).wants?.(g.shift.next) === false) f.near = f.good = f.ready = f.reach = false; // nobody wants this stop: no lessons about it
         if (f.reach && b.doorF > 0.5) { f.open += dt; doorStop = s.id; } else if (doorStop === s.id && b.doorF < 0.05 && f.open > 0) f.served = true;
       } else { f.stop = null; f.togo = Infinity; f.near = f.good = f.ready = f.reach = f.served = false; }
       if ((slow -= dt) <= 0) { slow = 0.3; around(0.3); }
