@@ -72,8 +72,10 @@ export function createMover(S: Sim, mind: Mind): Mover {
     const v = hold ? 0 : Math.max(0, c.speed + a * dt); c.hardT = a < -4.2 ? c.hardT + dt : Math.max(0, c.hardT - dt * 2); h.brake = v < 0.1 ? !c.bike || a < 0 : a < -0.55; let ds = (c.speed + v) * 0.5 * dt; c.speed = v;
     if (c.back > 0) { // a short way back, straight
       if (c.s < 0 && c.at > 0) { c.at--; s = c.plan[c.at]; c.s += s.len; at(s, c.s, 0); c.lat = (c.x + c.sn * c.zf - P.x) * P.tz - (c.z + c.cs * c.zf - P.z) * P.tx; c.ox = c.oz = 0; }
-      c.back -= dt; const w = S.bus.speed < -0.2 ? 2 : c.room > 0 ? 1.7 : 1.1; const x = c.x - c.sn * w * dt, z = c.z - c.cs * w * dt, hit = c.s < -5 || deeper(c, x, z, c.sn, c.cs, 0.25, cars) || (c.room > 0 && W.pushOut(x - c.sn * (c.hl - c.hw), z - c.cs * (c.hl - c.hw), c.y, c.hw, out)); if (hit) { c.back = 0; return; }
-      at(s, c.s, 0); const bx = x - c.x, bz = z - c.z; c.s += bx * P.tx + bz * P.tz; c.lat += bx * P.tz - bz * P.tx; c.x = x; c.z = z; h.roll -= w * dt; c.speed = 0; c.gap += w * dt; c.line += w * dt; h.brake = false; return; }
+      // the nose comes round to the lane meanwhile: straight back from a slant only takes him further off it, into the posts at the kerb
+      at(s, c.s, 0); c.back -= dt; const w = S.bus.speed < -0.2 ? 2 : c.room > 0 ? 1.7 : 1.1, nh = c.heading + clamp(wrap(Math.atan2(P.tx, P.tz) - c.heading), -0.35 * dt, 0.35 * dt), sn = Math.sin(nh), cs = Math.cos(nh), x = c.x - sn * w * dt, z = c.z - cs * w * dt, rear = deeper(c, x, z, sn, cs, 0.25, cars);
+      if (c.s < -5 || rear || (c.room > 0 && W.pushOut(x - sn * (c.hl - c.hw), z - cs * (c.hl - c.hw), c.y, c.hw, out))) { c.back = 0; if (c.gap < 3.5) c.room = Math.min(c.room, 2); return; } // no way back at all: then he need not stand there and leave room either
+      const bx = x + sn * c.zf - c.x - c.sn * c.zf, bz = z + cs * c.zf - c.z - c.cs * c.zf; c.s += bx * P.tx + bz * P.tz; c.lat += bx * P.tz - bz * P.tx; face(c, nh); c.x = x; c.z = z; h.roll -= w * dt; c.speed = 0; c.gap += w * dt; c.line += w * dt; h.brake = false; return; }
     c.gap -= (v - c.gapV) * dt; c.line -= v * dt; c.held -= v * dt;
     // sideways: only while rolling, like a real car
     const most = Math.min(c.bike ? 1.8 : 1.3, v * (c.dodge ? 0.4 + 0.45 * clamp(1 - v / 5, 0, 1) : 0.34)), wantV = clamp((c.latT - c.lat) * 1.3, -most, most); c.latV = v < 0.05 ? 0 : clamp(damp(c.latV, wantV, 5, dt), -most, most); const lat = c.lat + c.latV * dt; let u = c.s + ds, i = c.at; while (u > c.plan[i].len && i + 1 < c.plan.length) { u -= c.plan[i].len; i++; }
