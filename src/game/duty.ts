@@ -25,7 +25,7 @@ export function createDuty(g: Game): Duty {
   const yard: Yard = createYard(g), blankHud: DutyHud = { stage: 'signon', clock: 0, line: '', due: null, trip: 0, trips: 0, skip: null, jobs: [] }, hud = { ...blankHud }, use = { key: 'E', text: '', act() {} };
   let on = false, busy = false /* being put somewhere: black screen, the clock stands */, run = 0 /* start() that was overtaken by another one stops here */, stage: DutyStage | null = null, plan: DutyPlan | null = null, trip = 0, clock = 0, signedOn = 0, kind: DutyKind = 'short', loop: Loop | null = null, loopIs = '';
   let leg = 0, over = false /* everybody is off */, tidy = 0 /* seconds until the finished trip is cleared away */, away = 0 /* metres driven since the stage began */, odo = 0, ate = false, prompt: Duty['prompt'] = null, dest: Spot | null = null, lit = '', mine: Objective | null = null;
-  let push = 0 /* pedals, while they are legs */, wait = 0 /* seconds until the next step of the same stage */, held = 0, saw = true /* the saloon was looked through since the last trip */, wiped = false, drank = false, found: string[] = [] /* lost property not handed in yet */, spot: P2 | null = null;
+  let push = 0 /* pedals, while they are legs */, wait = 0 /* seconds until the next step of the same stage */, held = 0, saw = true /* the saloon was looked through since the last trip */, wiped = false, drank = false, found: string[] = [] /* lost property not handed in yet */, spot: P2 | null = null, sat = false /* in the driver's seat for the five things in the cab, whatever the camera was before */;
   const count = createCount(g, () => on, () => on && stage === 'trip'), note = (l: string) => count.t.notes.push(l), done = (name: string, ok = true) => count.work(name, ok), check = createCheck(g, { work: () => done('Checks before leaving'), fixed(_, name) { clock += 180; note(`${name}: found and fixed before leaving`); g.audio?.play('tyre_kick'); g.hud.toast('Workshop has fixed it', 'Three minutes, and a story about their son', 'good'); }, left(_, name) { note(`${name}: found, and left like that`); } });
   const tasks = createTasks(g, () => count, () => on), saloon = createSaloon(g, {
     found(what) { found.push(what); done('Lost property'); g.hud.toast(what.replace(/^./, (c) => c.toUpperCase()), 'Hand it in at the desk later', 'good'); if (tasks.lost === what) { tasks.lost = null; tell(`You found the ${what}? Wah. They will cry. Again.`); } }, swept() { done('Saloon swept'); }, woken() { done('Sleeping passengers woken'); },
@@ -62,7 +62,8 @@ export function createDuty(g: Game): Duty {
   const tell = (line: string) => g.events.emit('say', { who: 'boss', line, from: 'radio' });
 
   // ---- from one stage to the next
-  function enter(s: DutyStage) { if (stage === 'check') check.end(); stage = s; leg = 0; away = wait = held = 0; spot = null; odo = g.bus.odo; ate = false; prompt = null; if (s === 'check') check.begin(0); if (s === 'trip') { objective(null); mark(null); aim.at = null; } g.events.emit('duty:stage', { stage: s, trip }); }
+  const rise = () => { if (sat && g.view === 'cockpit') g.view = 'chase'; sat = false; };
+  function enter(s: DutyStage) { if (stage === 'check') { check.end(); rise(); } stage = s; leg = 0; away = wait = held = 0; spot = null; odo = g.bus.odo; ate = false; prompt = null; if (s === 'check') check.begin(0); if (s === 'trip') { objective(null); mark(null); aim.at = null; } g.events.emit('duty:stage', { stage: s, trip }); }
   /** Bus to a place, behind a black screen if it is far or not drawn yet. */
   async function move(to: Spot) {
     const mineRun = run; busy = true; dest = to; prompt = null;
@@ -96,6 +97,7 @@ export function createDuty(g: Game): Duty {
         say('Walk round the bus first', 'Or press the pedal and hope for the best'); held = push > 0.004 ? held + dt : 0; if (held > 0.7) { for (let n = check.hurry(); n > 0; n--) done('Checks before leaving', false); g.events.emit('complaint', { level: g.law.level, delta: 0.1, why: 'No check before leaving' }); tell('Captain, you never check the bus! Next time, one round first.'); } return;
       }
       if (onFoot()) { say('All good. Get in the bus', 'Five things in the cab, then we go'); return; }
+      if (!sat && g.view === 'chase') { sat = true; g.view = 'cockpit'; }
       if (!k) { press(check.answer, () => {}, ''); return; } say(k.line, to); press(k.text, check.act, k.key); if ((k.id === 'wipers' && g.bus.wipers) || (k.id === 'brake' && g.input.handbrake)) check.act();
     },
     runout() {
@@ -149,7 +151,7 @@ export function createDuty(g: Game): Duty {
       count.reset(keep?.totals); odo = g.bus.odo; leg = keep?.leg ?? 0; wait = held = 0; found = [...(keep?.day?.found ?? [])]; saw = keep?.day?.saw ?? true; wiped = drank = false; tasks.start(keep?.day?.tasks); g.bus.auto = false; g.bus.wipers = 0; g.bus.head = !!keep && g.env.night > 0.4; if (keep?.day) check.faults = structuredClone(keep.day.faults); else check.roll(); check.begin(keep?.checked ?? 0);
       if (stage === 'trip') depart(keep?.s); else g.events.emit('duty:stage', { stage, trip }); if (me) walkTo(me);
     },
-    stop() { run++; if (!on) return; check.end(); saloon.stop(); tasks.stop(); g.bus.auto = true; g.bus.wipers = 0; mark(null); if (g.objective === mine) objective(null); on = busy = false; stage = null; dest = null; over = false; prompt = null; tidy = 0; aim.at = null; road.update(null, false, 1); if (g.shift.route) g.shift.stop(); },
+    stop() { run++; if (!on) return; check.end(); rise(); saloon.stop(); tasks.stop(); g.bus.auto = true; g.bus.wipers = 0; mark(null); if (g.objective === mine) objective(null); on = busy = false; stage = null; dest = null; over = false; prompt = null; tidy = 0; aim.at = null; road.update(null, false, 1); if (g.shift.route) g.shift.stop(); },
     signOff() { if (on && plan) finish(true); },
     plans: () => (['short', 'early', 'late'] as const).map((k) => planDuty(k, line().total)),
     skip() { if (!on || busy || !hud.skip || !plan) return; clock = Math.max(clock, now().dep - READY); if (stage === 'break') enter('layover'); times(); },
